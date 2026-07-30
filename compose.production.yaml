@@ -2,6 +2,10 @@ services:
   ai-gel:
     environment:
       AI_GEL_AUTH_REQUIRED: "true"
+      # config/ai_gel.prod.yaml подключается томом ./config; rate limit см. там (security:)
+      AI_GEL_CONFIG: "${AI_GEL_CONFIG:-/app/config/ai_gel.prod.yaml}"
+      AI_GEL_RATE_LIMIT_RPM: "${AI_GEL_RATE_LIMIT_RPM:-120}"
+      AI_GEL_MAX_BODY_MB: "${AI_GEL_MAX_BODY_MB:-25}"
     expose: ["8000"]
     ports: []
   caddy:

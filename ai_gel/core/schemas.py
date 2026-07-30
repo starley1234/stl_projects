@@ -21,6 +21,7 @@ class EngineeringJobRequest(BaseModel):
     analyses: list[AnalysisType] = Field(default_factory=lambda: [AnalysisType.geometry])
     constraints: list[Constraint] = Field(default_factory=list)
     max_iterations: int = Field(default=1, ge=1, le=20)
+    render_views: bool = Field(default=True, description="Also render front/top/right projections")
     @field_validator("source")
     @classmethod
     def source_size(cls, v: str) -> str:

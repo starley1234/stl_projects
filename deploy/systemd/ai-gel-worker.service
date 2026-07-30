@@ -1,0 +1,23 @@
+[Unit]
+Description=AI-GEL queue worker (CAD/agent/sim фоновые джобы, SKIP LOCKED)
+After=network-online.target postgresql.service ai-gel-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ai-gel
+Group=ai-gel
+WorkingDirectory=/opt/ai-gel
+EnvironmentFile=/etc/ai-gel/ai-gel.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/ai-gel/.venv/bin/python3 -m ai_gel.queue.worker
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ai-gel /opt/ai-gel/data /opt/ai-gel/config
+
+[Install]
+WantedBy=multi-user.target

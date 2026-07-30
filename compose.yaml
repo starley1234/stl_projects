@@ -7,6 +7,7 @@ services:
       - "${AI_GEL_PORT:-8083}:8000"
     volumes:
       - ./data:/workspace/data
+      - ./config:/app/config:ro
     environment:
       AI_GEL_WORKSPACE: /workspace/data/jobs
       AI_GEL_DATABASE_URL: "${AI_GEL_DATABASE_URL:-postgresql://ai_gel:ai_gel@postgres:5432/ai_gel}"
@@ -21,6 +22,7 @@ services:
     command: ["python3", "-m", "ai_gel.queue.worker"]
     volumes:
       - ./data:/workspace/data
+      - ./config:/app/config:ro
     environment:
       AI_GEL_WORKSPACE: /workspace/data/jobs
       AI_GEL_DATABASE_URL: "${AI_GEL_DATABASE_URL:-postgresql://ai_gel:ai_gel@postgres:5432/ai_gel}"
@@ -35,7 +37,7 @@ services:
       POSTGRES_USER: "${AI_GEL_POSTGRES_USER:-ai_gel}"
       POSTGRES_PASSWORD: "${AI_GEL_POSTGRES_PASSWORD:-ai_gel}"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ai_gel -d ai_gel"]
+      test: ["CMD-SHELL", "pg_isready -U $${AI_GEL_POSTGRES_USER:-ai_gel} -d $${AI_GEL_POSTGRES_DB:-ai_gel}"]
       interval: 5s
       timeout: 5s
       retries: 20

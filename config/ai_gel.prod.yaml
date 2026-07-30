@@ -1,0 +1,34 @@
+# Production-профиль AI-GEL (передайте через AI_GEL_CONFIG=/app/config/ai_gel.prod.yaml).
+# Секреты — только ссылки на переменные окружения / Docker secrets, никаких ключей в файле.
+
+providers:
+  - name: primary                  # сильная модель: куратор онтологии, дизайн, аудит
+    kind: openai_compatible
+    base_url: ${AI_GEL_PRIMARY_BASE_URL:-http://127.0.0.1:1234/v1}
+    api_key_env: AI_GEL_PRIMARY_API_KEY
+    default_model: ${AI_GEL_PRIMARY_MODEL:-qwen2.5-72b-instruct}
+    is_default: true
+
+embedding:
+  base_url: ${AI_GEL_PRIMARY_BASE_URL:-http://127.0.0.1:1234/v1}
+  model: ${AI_GEL_EMBEDDING_MODEL:-text-embedding-nomic-embed-text-v1.5}
+  api_key_env: AI_GEL_PRIMARY_API_KEY
+  dimensions: 768
+
+rag: { top_k: 10, hop_depth: 2 }
+
+agent:
+  clarify: auto                    # задавать вопросы при недостаточном ТЗ
+  clarify_max_questions: 2
+
+ontology:
+  seed_on_boot: false              # в проде библиотеку наполняет куратор осознанно
+
+sim:
+  openfoam_enabled: true
+  max_grid: 300
+
+security:
+  headers: true
+  max_body_mb: 25
+  rate_limit_rpm: 120              # токен/IP token-bucket на изменяющие запросы

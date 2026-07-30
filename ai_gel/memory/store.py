@@ -1,9 +1,10 @@
 """PostgreSQL + pgvector engineering memory with semantic and graph retrieval."""
 from __future__ import annotations
-import hashlib, json, os, uuid
+import json, os, uuid
 import httpx
 from psycopg import connect
 from psycopg.rows import dict_row
+from ai_gel.memory.embedding import fallback_embedding
 
 class EngineeringMemory:
     def __init__(self,url:str|None=None): self.url=url or os.getenv('AI_GEL_DATABASE_URL')
@@ -11,20 +12,43 @@ class EngineeringMemory:
         if not self.url: raise RuntimeError('AI_GEL_DATABASE_URL is not configured')
         return connect(self.url,row_factory=dict_row)
     def embedding(self,text:str)->list[float]:
-        # Preferred path: selected OpenAI-compatible provider (LM Studio or OpenRouter).
-        # Set AI_GEL_EMBEDDING_PROVIDER_ID and AI_GEL_EMBEDDING_MODEL; keep 768 dimensions for current schema.
+        # Resolution order (see ai_gel/config.py and docs/ru/PROVIDERS.md):
+        # 1) embedding connection declared in the config file (base_url+key+model)
+        # 2) legacy env pointers AI_GEL_EMBEDDING_PROVIDER_ID/_MODEL at a DB provider
+        # 3) default registry provider, if it really serves /embeddings (probed+cached)
+        # 4) local Ollama (AI_GEL_OLLAMA_URL)
+        # 5) model-free hashed bag-of-n-grams (development fallback)
+        from ai_gel import config
+        cfg=config.embedding()
+        dims=int(cfg.get('dimensions',768))
+        if cfg.get('base_url') and cfg.get('model'):
+            return self._check(self._openai_embed(cfg['base_url'],cfg['model'],config.api_key_for(cfg),text),dims)
         provider_id=os.getenv('AI_GEL_EMBEDDING_PROVIDER_ID'); provider_model=os.getenv('AI_GEL_EMBEDDING_MODEL')
         if provider_id:
             from ai_gel.providers.service import ProviderService
-            v=ProviderService().embed(text,provider_id,provider_model)
-            if len(v)!=768: raise RuntimeError(f'Embedding dimension is {len(v)}, schema requires 768; migrate vector column/index for another model')
-            return v
+            return self._check(ProviderService().embed(text,provider_id,provider_model),dims)
+        if _registry_embed_ok():
+            from ai_gel.providers.service import ProviderService
+            try:
+                return self._check(ProviderService().embed(text,None,os.getenv('AI_GEL_EMBEDDING_MODEL')),dims)
+            except Exception:
+                _registry_probe['ok']=False
         url=os.getenv('AI_GEL_OLLAMA_URL'); model=os.getenv('AI_GEL_OLLAMA_EMBED_MODEL','nomic-embed-text')
         if url:
             r=httpx.post(url.rstrip('/')+'/api/embeddings',json={'model':model,'prompt':text},timeout=45);r.raise_for_status(); v=r.json()['embedding']
-            if len(v)!=768: raise RuntimeError(f'Embedding model dimension is {len(v)}, schema requires 768; use nomic-embed-text or migrate schema')
-            return v
-        digest=hashlib.sha512(text.encode()).digest();return [(digest[i%64]/127.5)-1 for i in range(768)]
+            return self._check(v,dims)
+        return fallback_embedding(text)
+    @staticmethod
+    def _openai_embed(base_url:str,model:str,api_key:str|None,text:str,timeout:int=45)->list[float]:
+        h={'Content-Type':'application/json'}
+        if api_key:h['Authorization']='Bearer '+api_key
+        r=httpx.post(base_url.rstrip('/')+'/embeddings',json={'model':model,'input':text},headers=h,timeout=timeout)
+        r.raise_for_status()
+        return r.json()['data'][0]['embedding']
+    @staticmethod
+    def _check(v:list[float],dims:int)->list[float]:
+        if len(v)!=dims: raise RuntimeError(f'Embedding dimension is {len(v)}, schema requires {dims}; check embedding.dimensions in config or migrate the vector column/index')
+        return v
     @staticmethod
     def _vec(v): return '['+','.join(f'{x:.8g}' for x in v)+']'
     def add_project(self,name,brief,metadata=None):
@@ -37,13 +61,24 @@ class EngineeringMemory:
         return i
     def link(self,source_id,target_id,relation,properties=None):
         with self._db() as c:c.execute('INSERT INTO engineering_edges(id,source_id,target_id,relation,properties) VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING',(str(uuid.uuid4()),source_id,target_id,relation,json.dumps(properties or {})))
-    def retrieve(self,query,limit=8,hop_depth=2):
+    def retrieve(self,query,limit=8,hop_depth=2,project_id=None):
         vec=self._vec(self.embedding(query))
+        # Ranking: 75% cosine similarity + 25% Postgres full-text rank ('simple'
+        # config — language-neutral token matching for RU/EN). Graph expansion
+        # walks edges in BOTH directions: a supplier/material linked INTO a part
+        # is as relevant as parts the part points to.
         with self._db() as c:
-            rows=c.execute('''WITH semantic AS (SELECT n.id,n.node_type,n.name,n.description,n.properties,n.project_id,1-(n.embedding <=> %s::vector) similarity FROM engineering_nodes n ORDER BY n.embedding <=> %s::vector LIMIT %s),
-            graph AS (SELECT s.id root_id,e.target_id node_id,1 depth FROM semantic s JOIN engineering_edges e ON e.source_id=s.id UNION ALL SELECT g.root_id,e.target_id,g.depth+1 FROM graph g JOIN engineering_edges e ON e.source_id=g.node_id WHERE g.depth < %s)
-            SELECT s.*,p.name AS project_name,COALESCE(json_agg(DISTINCT jsonb_build_object('id',g.node_id,'name',n2.name,'type',n2.node_type,'depth',g.depth)) FILTER (WHERE g.node_id IS NOT NULL),'[]') AS related
-            FROM semantic s LEFT JOIN projects p ON p.id=s.project_id LEFT JOIN graph g ON g.root_id=s.id LEFT JOIN engineering_nodes n2 ON n2.id=g.node_id GROUP BY s.id,p.name ORDER BY similarity DESC''',(vec,vec,limit,hop_depth)).fetchall()
+            rows=c.execute('''WITH RECURSIVE semantic AS (SELECT n.id,n.node_type,n.name,n.description,n.properties,n.project_id,
+            1-(n.embedding <=> %s::vector) AS vsm,
+            COALESCE(ts_rank(to_tsvector('simple',n.name||' '||n.description),plainto_tsquery('simple',%s)),0) AS kw
+            FROM engineering_nodes n WHERE (%s::uuid IS NULL OR n.project_id=%s::uuid)),
+            ranked AS (SELECT *,0.75*vsm+0.25*LEAST(kw,1) score FROM semantic ORDER BY score DESC LIMIT %s),
+            adj AS (SELECT source_id a,target_id b FROM engineering_edges UNION ALL SELECT target_id,source_id FROM engineering_edges),
+            graph AS (SELECT r.id root_id,x.b node_id,1 depth FROM ranked r JOIN adj x ON x.a=r.id
+                      UNION ALL SELECT g.root_id,x.b,g.depth+1 FROM graph g JOIN adj x ON x.a=g.node_id WHERE g.depth<%s),
+            related AS (SELECT g.root_id,json_agg(DISTINCT jsonb_build_object('id',n2.id,'name',n2.name,'type',n2.node_type,'depth',g.depth)) items FROM graph g JOIN engineering_nodes n2 ON n2.id=g.node_id GROUP BY g.root_id)
+            SELECT r.id,r.node_type,r.name,r.description,r.properties,r.project_id,r.score similarity,r.vsm vector_similarity,r.kw keyword_score,p.name AS project_name,COALESCE(rel.items,'[]') AS related
+            FROM ranked r LEFT JOIN projects p ON p.id=r.project_id LEFT JOIN related rel ON rel.root_id=r.id ORDER BY similarity DESC''',(vec,query,project_id,project_id,limit,hop_depth)).fetchall()
         return rows
     def log_decision(self,project_id:str,problem:str,decision:str,evidence:dict|None=None,change_set:dict|None=None,outcome:str|None=None,job_id:str|None=None)->str:
         i=str(uuid.uuid4())
@@ -51,3 +86,41 @@ class EngineeringMemory:
         return i
     def rationale(self,project_id:str,limit:int=50)->list[dict]:
         with self._db() as c:return c.execute('SELECT * FROM decision_log WHERE project_id=%s ORDER BY created_at DESC LIMIT %s',(project_id,limit)).fetchall()
+
+# Cached probe: does the default registry provider actually serve /embeddings?
+_registry_probe: dict = {"checked": False, "ok": False, "detail": ""}
+def _registry_embed_ok() -> bool:
+    if _registry_probe["checked"]:
+        return bool(_registry_probe["ok"])
+    _registry_probe["checked"] = True
+    try:
+        from ai_gel.providers.service import ProviderService
+        ProviderService().embed("dimension probe", None, os.getenv("AI_GEL_EMBEDDING_MODEL"))
+        _registry_probe.update(ok=True, detail="registry default provider serves /embeddings")
+    except Exception as e:
+        _registry_probe.update(ok=False, detail=str(e)[:300])
+    return bool(_registry_probe["ok"])
+
+def reset_embedding_probe() -> None:
+    _registry_probe.update(checked=False, ok=False, detail="")
+
+def embedding_status() -> dict:
+    """Diagnostics surfaced in /health and /v1/memory/embeddings/status — the
+    answer to "RAG не подключается": which backend is effective and why."""
+    from ai_gel import config
+    cfg = config.embedding()
+    dims = int(cfg.get('dimensions', 768))
+    if cfg.get('base_url') and cfg.get('model'):
+        backend, detail = "config", f"{cfg['base_url'].rstrip('/')}/embeddings model={cfg['model']} key={'set' if config.api_key_for(cfg) else 'none'}"
+    elif os.getenv('AI_GEL_EMBEDDING_PROVIDER_ID'):
+        backend, detail = "provider-env", f"provider_id={os.getenv('AI_GEL_EMBEDDING_PROVIDER_ID')} model={os.getenv('AI_GEL_EMBEDDING_MODEL')}"
+    elif _registry_embed_ok():
+        backend, detail = "provider-default", _registry_probe["detail"]
+    elif os.getenv('AI_GEL_OLLAMA_URL'):
+        backend, detail = "ollama", f"{os.getenv('AI_GEL_OLLAMA_URL')} model={os.getenv('AI_GEL_OLLAMA_EMBED_MODEL','nomic-embed-text')}"
+    else:
+        backend, detail = "fallback", "hashed bag-of-n-grams (development); configure config/ai_gel.yaml embedding section for production semantic RAG"
+    out = {"backend": backend, "detail": detail, "dimensions": dims}
+    if backend != "fallback" and not _registry_probe["ok"] and _registry_probe["detail"] and backend == "config":
+        out["registry_probe"] = _registry_probe["detail"]
+    return out

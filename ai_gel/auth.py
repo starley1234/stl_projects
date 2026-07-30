@@ -12,6 +12,12 @@ async def gate(request:Request,call_next):
  if os.getenv('AI_GEL_AUTH_REQUIRED','false').lower()!='true' or request.url.path in PUBLIC:return await call_next(request)
  h=request.headers.get('authorization',''); token=h.removeprefix('Bearer ').strip()
  if not token:return JSONResponse({'detail':'Bearer token required'},401)
+ # Bootstrap break-glass admin: without it, enabling auth with an empty
+ # api_tokens table would permanently lock every user out.
+ bootstrap=os.getenv('AI_GEL_BOOTSTRAP_ADMIN_TOKEN')
+ if bootstrap and token==bootstrap:
+  request.state.role='admin'; request.state.token_id=None
+  return await call_next(request)
  url=os.getenv('AI_GEL_DATABASE_URL')
  if not url:return JSONResponse({'detail':'Auth database unavailable'},503)
  with connect(url) as c:

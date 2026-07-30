@@ -1,13 +1,17 @@
 # AI-GEL — AI-Driven Generative Engineering Lab
 
-> Provider configuration for **LM Studio** (local LLM/VLM/embedding) and **OpenRouter** is in [PROVIDERS.md](PROVIDERS.md). Полная инструкция развёртывания для Windows 11 + WSL2 + Docker Desktop: [DEPLOY_RU.md](DEPLOY_RU.md). Production-инструкция (Caddy/TLS/auth/RBAC): [PRODUCTION_RU.md](PRODUCTION_RU.md).
+> Provider configuration for **LM Studio** (local LLM/VLM/embedding) and **OpenRouter** is in [docs/ru/PROVIDERS.md](docs/ru/PROVIDERS.md). Полная инструкция развёртывания для Windows 11 + WSL2 + Docker Desktop: [docs/ru/DEPLOY_RU.md](docs/ru/DEPLOY_RU.md). Production-инструкция (Caddy/TLS/auth/RBAC): [docs/ru/PRODUCTION_RU.md](docs/ru/PRODUCTION_RU.md). Онтология узлов-деталей (сильная модель пишет, слабая пользуется): [docs/ru/ONTOLOGY.md](docs/ru/ONTOLOGY.md). Встроенные симуляции потоков и ЭМ-полей: [docs/ru/SIMULATIONS.md](docs/ru/SIMULATIONS.md).
 
 Серверная open-source платформа для параметрического CAD, автоматизированной проверки геометрии, подготовки CAE-контуров и выпуска инженерного пакета.
 
 ## Реализованный MVP
 
-- **OpenSCAD adapter**: параметрическая CSG-модель → Manifold STL + headless PNG-рендер;
-- **FreeCAD adapter**: FreeCAD Python build script → редактируемый `.FCStd`, STEP и STL (активируется, когда в окружении есть `FreeCADCmd`);
+- **Автономный агент** (`POST /v1/agent/sessions`): принимает ТЗ, уточняет поля, достаёт прецеденты из RAG, проектирует параметрическую модель (LLM или детерминированная эвристика), строит STL/рендеры/PDF, прогоняет ограничения и opt-подбор, выполняет DFM/оценку стоимости, VLM-аудит, пишет `spec.docx`/`summary.pdf` и складывает решения в инженерную память. Сессия живёт часами (`max_hours` до 48), события читаются инкрементально (`GET /v1/agent/sessions/{id}/events?after=N`), поддерживаются `stop`/`resume`; исполнение — очередь `worker` или поток API при отсутствии БД.
+- **Веб-лаборатория** (`/`): мастер задания → запуск агента → живая лента событий с промежуточными результатами, галерея рендеров (iso/front/top/right), 3D-просмотр с OrbitControls и FEA-помощником, история jobs, RAG-поиск и RAG-ассистент.
+- **OpenSCAD adapter**: параметрическая CSG-модель → Manifold STL + рендер предпросмотра и ортографических проекций;
+- **FreeCAD adapter**: Python build script с фичами Part → редактируемый `.FCStd`, STEP и STL (автовыбор: host-python `import FreeCAD` или `freecadcmd`; агент делает FreeCAD-проекты по `fields.engine="freecad"` или по слову «FreeCAD» в ТЗ);
+- **конфигурация провайдеров и embedding**: статический `config/ai_gel.yaml` (base_url/ключ/модель по умолчанию + embedding base_url/ключ/модель) с синхронизацией в БД при старте; диагностика RAG в `/health` и `POST /v1/memory/embeddings/test`; ингест документов в память `POST /v1/memory/ingest`;
+- **API ⇄ MCP parity**: все инструменты доступны и через REST, и через MCP (`python -m ai_gel.mcp.server`): CAD/CAE, DFM/cost, документы, память/RAG, сессии агента, LLM/COTS;
 - **VLM-ready visual audit**: рендер сохраняется отдельным артефактом; его можно передать VLM-агенту вместе с ТЗ. Платформа не выдаёт визуальную проверку за выполненную без подключённой VLM-модели;
 - **геометрическая валидация**: габариты, площадь, объём, замкнутость, направление нормалей и число компонент;
 - **инженерный PDF** и машиночитаемый `result.json` на каждый запуск;
@@ -27,12 +31,20 @@ curl -X POST http://localhost:8000/v1/jobs \
 ```
 
 ### Текущая локальная среда
-Уже настроенный nightly OpenSCAD расположен в `tools/openscad`:
+`tools/openscad` использует распакованный nightly AppImage, если он есть в `tools/squashfs-root`, иначе — системный OpenSCAD из PATH (`apt install openscad`):
 ```bash
 python3 -m pip install --user -r requirements.txt
 AI_GEL_OPENSCAD_BIN="$PWD/tools/openscad" \
   python3 -m uvicorn ai_gel.api.main:app --reload
 ```
+
+### Тяжёлые модели (планетарные редукторы и т.п.)
+
+Полная сборка плотной параметрической модели (`1.scad`, `2.scad` в корне репозитория) может считаться 3–10 минут: CGAL перемножает все шестерни. Рекомендуемый порядок работы:
+
+- **по деталям** — через `POST /v1/jobs` с параметрами: `{"parameters": {"DEV": "housing"}}` — секунды вместо минут; допустимые значения `DEV` перечислены в шапке .scad-файла (`"print_plate"` выкладывает все детали на стол для печати);
+- **сборка целиком** — через асинхронную очередь: `POST /v1/queue` + сервис `worker` из `compose.yaml` выдержит любые минуты, тогда как синхронный HTTP-запрос ограничен терпением клиента/прокси;
+- таймаут любого subprocess настраивается переменной `AI_GEL_SUBPROCESS_TIMEOUT` (сек., по умолчанию 900).
 
 Swagger: `http://127.0.0.1:8000/docs`.
 
@@ -72,15 +84,25 @@ Swagger: `http://127.0.0.1:8000/docs`.
 
 В docker-образе требуются `gmsh` и `calculix-ccx`; `.frd` открыт для ParaView. Автоматическая оптимизация не подменяет физическую постановку: агент может запускать следующую итерацию только после записи критериев и разрешённых параметров.
 
-## Память, RAG и автономный агент
+## Память, RAG и агент
 
-`postgres` в `compose.yaml` — `pgvector/pgvector:pg16`. Схема `db/init.sql` хранит проекты, инженерные узлы (детали, материалы, расчёты, решения, артефакты) и ориентированные отношения между ними. `POST /v1/memory/search` делает vector similarity retrieval и возвращает онтологические связи узла. Для настоящего локального semantic RAG подключите Ollama `nomic-embed-text` через `AI_GEL_OLLAMA_URL`; без него используется лишь детерминированный fallback, пригодный для разработки, но не для семантического поиска.
+`postgres` в `compose.yaml` — `pgvector/pgvector:pg16`. Схема `db/init.sql` хранит проекты, инженерные узлы (детали, материалы, расчёты, решения, артефакты) и ориентированные отношения между ними. `POST /v1/memory/search` делает vector similarity retrieval и возвращает онтологические связи узла; связи создаются через `POST /v1/memory/edges` (`source_id`, `target_id`, `relation`) или автоматически агентом при построении. Для настоящего локального semantic RAG подключите Ollama `nomic-embed-text` через `AI_GEL_OLLAMA_URL`; без него используется лишь детерминированный fallback, пригодный для разработки, но не для семантического поиска.
 
-MCP server (stdio):
+`POST /v1/memory/search` ранжирует гибридно (75 % косинусной близости + 25 % полнотекстового ранга Postgres) и разворачивает граф в обе стороны; фильтр по проекту — `project_id`. Если embedding-модель не настроена, используется модельно-независимый hashed bag-of-n-grams fallback: терминологически близкие тексты остаются ближе в косинусной метрике, чем случайные.
+
+Проверить LLM-контур без внешних ключей можно встроенным mock-провайдером (models/chat/embeddings, OpenAI-compatible):
+
+```bash
+python3 tools/mock_llm.py --port 8321 &
+curl -X POST http://localhost:8083/v1/providers -H 'content-type: application/json' \
+  -d '{"name":"mock","kind":"openai_compatible","base_url":"http://127.0.0.1:8321/v1","is_default":true,"default_model":"mock-engineer"}'
+```
+
+MCP server (stdio, полный паритет с REST API):
 ```bash
 AI_GEL_OPENSCAD_BIN="$PWD/tools/openscad" python -m ai_gel.mcp.server
 ```
-Он предоставляет агенту `build_openscad`, `inspect_stl`, `retrieve_engineering_precedents`.
+Инструменты: `build_openscad`, `list_jobs`, `inspect_stl`, `run_static_fea`, `dfm_check`, `cost_estimate`, `create_spec_document`, `read_document`, `memory_*` (projects/nodes/edges/search/ingest/decisions/embeddings-diagnostics), `agent_session_*` (start/status/events/stop/resume), `list_providers`, `llm_chat`, `consult_engineering_rag`, `cots_search`, `make_bom`.
 
 ## Документы
 

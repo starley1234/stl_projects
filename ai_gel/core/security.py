@@ -9,6 +9,9 @@ def artifact_path(job_id: str, filename: str) -> Path:
     return p
 
 def job_file(path: str) -> Path:
-    p=Path(path).resolve()
-    if ROOT not in p.parents: raise PermissionError('Only files inside AI_GEL_WORKSPACE may be accessed')
+    # Relative paths are interpreted from the workspace root, not the process CWD.
+    p=Path(path)
+    if not p.is_absolute(): p=ROOT/p
+    p=p.resolve()
+    if p != ROOT and ROOT not in p.parents: raise PermissionError('Only files inside AI_GEL_WORKSPACE may be accessed')
     return p

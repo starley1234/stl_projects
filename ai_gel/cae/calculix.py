@@ -26,7 +26,9 @@ Surface Loop(1) = {{1}};
 Volume(1) = {{1}};
 Mesh.CharacteristicLengthMin = {request.mesh_size_mm};
 Mesh.CharacteristicLengthMax = {request.mesh_size_mm};
-Mesh.Algorithm3D = 4;
+# 3D algorithm 1 = Delaunay. Algorithm 4 (Frontal, Netgen) is unavailable in
+# Debian/Ubuntu gmsh builds, so it must not be the default here.
+Mesh.Algorithm3D = 1;
 Mesh 3;
 Save "{msh.as_posix()}";
 ''')
@@ -61,15 +63,26 @@ Save "{msh.as_posix()}";
             if not nodes: continue
             out.append((s,nodes))
         return out
+    @staticmethod
+    def _chunked(ids, size=16):
+        # CalculiX keyword files are line-oriented; single lines over ~256 chars are
+        # rejected, so long id lists are split into short continuation lines.
+        return [', '.join(map(str, ids[i:i+size])) for i in range(0, len(ids), size)]
     def _write_inp(self,path,points,tets,r,fixed,loads):
         axis={'x':1,'y':2,'z':3}; m=r.material
         lines=['*HEADING','AI-GEL static FEA; units mm, N, MPa','*NODE']
         lines += [f'{i+1}, {p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g}' for i,p in enumerate(points)]
         lines += ['*ELEMENT, TYPE=C3D4']
         lines += [f'{i+1}, '+', '.join(str(int(n)+1) for n in e[:4]) for i,e in enumerate(tets)]
-        lines += ['*MATERIAL, NAME=MAT','*ELASTIC',f'{m.young_modulus_mpa}, {m.poisson_ratio}','*SOLID SECTION, ELSET=EALL, MATERIAL=MAT','*ELSET, ELSET=EALL',', '.join(str(i+1) for i in range(len(tets))),'*NSET, NSET=FIXED',', '.join(map(str,fixed)),'*BOUNDARY','FIXED, 1, 3']
+        lines += ['*MATERIAL, NAME=MAT','*ELASTIC',f'{m.young_modulus_mpa}, {m.poisson_ratio}','*SOLID SECTION, ELSET=EALL, MATERIAL=MAT','*ELSET, ELSET=EALL']
+        lines += self._chunked([i+1 for i in range(len(tets))])
+        lines += ['*NSET, NSET=FIXED']
+        lines += self._chunked(fixed)
+        lines += ['*BOUNDARY','FIXED, 1, 3']
         for k,(load,nodes) in enumerate(loads):
-            lines += [f'*NSET, NSET=LOAD{k}',', '.join(map(str,nodes)),'*CLOAD',f'LOAD{k}, {axis[load.axis]}, {load.force_n/len(nodes):.10g}']
+            lines += [f'*NSET, NSET=LOAD{k}']
+            lines += self._chunked(nodes)
+            lines += ['*CLOAD',f'LOAD{k}, {axis[load.axis]}, {load.force_n/len(nodes):.10g}']
         lines += ['*STEP','*STATIC','*NODE FILE','U','*EL FILE','S','*NODE PRINT, NSET=FIXED','U','*EL PRINT, ELSET=EALL','S','*END STEP']
         path.write_text('\n'.join(lines)+'\n')
     @staticmethod

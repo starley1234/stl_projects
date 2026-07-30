@@ -1,4 +1,16 @@
 #!/usr/bin/env bash
+# Preferred OpenSCAD launcher.
+# 1) Extracted nightly AppImage inside the repo (tools/squashfs-root), when the
+#    team provisioned one — matches tools/README notes and is fully pinned.
+# 2) Otherwise fall back to the system OpenSCAD from PATH so development works
+#    out of the box (Debian/Ubuntu `openscad` package, Docker image, etc.).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-exec "$ROOT/tools/squashfs-root/usr/bin/openscad" "$@"
+if [ -x "$ROOT/tools/squashfs-root/usr/bin/openscad" ]; then
+  exec "$ROOT/tools/squashfs-root/usr/bin/openscad" "$@"
+fi
+if command -v openscad >/dev/null 2>&1; then
+  exec "$(command -v openscad)" "$@"
+fi
+echo "OpenSCAD not found: extract an AppImage to tools/squashfs-root, install the openscad package, or set AI_GEL_OPENSCAD_BIN" >&2
+exit 127

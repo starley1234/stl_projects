@@ -34,3 +34,13 @@ ALTER TABLE ai_providers ADD COLUMN IF NOT EXISTS proxy_url text;
 ALTER TABLE ai_providers ADD COLUMN IF NOT EXISTS proxy_env text;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS owner_token_id uuid REFERENCES api_tokens(id);
 CREATE TABLE IF NOT EXISTS printer_profiles (id uuid PRIMARY KEY, name text NOT NULL UNIQUE, engine text NOT NULL, profile_path text NOT NULL, metadata jsonb NOT NULL DEFAULT '{}'::jsonb, created_at timestamptz NOT NULL DEFAULT now());
+-- Ontology: concise reusable parametric part nodes (curated by strong LLM or seeded).
+CREATE TABLE IF NOT EXISTS ontology_nodes (
+  id uuid PRIMARY KEY, name text NOT NULL, category text NOT NULL DEFAULT 'mechanical',
+  description text NOT NULL, payload jsonb NOT NULL, embedding vector(768),
+  status text NOT NULL DEFAULT 'draft', source text NOT NULL DEFAULT 'user', created_by text,
+  validation jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(name, category));
+CREATE INDEX IF NOT EXISTS ontology_nodes_embedding_idx ON ontology_nodes USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX IF NOT EXISTS ontology_nodes_category_idx ON ontology_nodes(category, name);

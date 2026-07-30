@@ -1,0 +1,29 @@
+[Unit]
+Description=AI-GEL API (FastAPI/uvicorn)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ai-gel
+Group=ai-gel
+WorkingDirectory=/opt/ai-gel
+# Окружение вынесено в файл (заполните по .env.example репозитория):
+EnvironmentFile=/etc/ai-gel/ai-gel.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/ai-gel/.venv/bin/python3 -m uvicorn ai_gel.api.main:app --host 127.0.0.1 --port 8000 --workers 2
+# Примечание: rate limiting и кеши — per-worker. Для строгого лимита используйте
+# 1 worker либо Redis-лимитер перед фермой (см. docs/ru/PRODUCTION_RU.md).
+Restart=on-failure
+RestartSec=5
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ai-gel /opt/ai-gel/data /opt/ai-gel/config
+LimitNOFILE=65536
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

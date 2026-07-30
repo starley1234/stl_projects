@@ -15,10 +15,55 @@ from ai_gel.cae.calculix import StaticFeaAdapter
 from ai_gel.memory.store import EngineeringMemory
 from ai_gel.projects import assert_project_access
 from ai_gel.tools.documents import create_docx,read_docx,create_pdf,read_pdf
-app = FastAPI(title="AI-GEL", version="0.2.0", description="Open-source autonomous generative engineering lab")
+from contextlib import asynccontextmanager
+
+@asynccontextmanager
+async def _lifespan(app):
+    # Providers declared statically in config/ai_gel.yaml are synced into the DB
+    # registry at boot so the whole stack (chat/VLM/agent) sees them at once.
+    try:
+        from ai_gel import config as _cfg
+        from ai_gel.providers.service import ProviderService
+        if os.getenv('AI_GEL_DATABASE_URL'):
+            names = _cfg.sync_providers(ProviderService())
+            if names: print("AI-GEL: config providers synced:", ", ".join(names))
+    except Exception as e:
+        print("AI-GEL: provider sync skipped:", e)
+    # Ontology autoseed on empty table (opt-in via config ontology.seed_on_boot).
+    try:
+        from ai_gel import config as _cfg
+        from ai_gel.ontology.store import OntologyStore
+        if os.getenv('AI_GEL_DATABASE_URL') and _cfg.ontology().get('seed_on_boot'):
+            st = OntologyStore(); st.ensure_schema()
+            if not st.list(limit=1):
+                from ai_gel.ontology.curator import seed as _seed
+                r = _seed(validate=False)
+                print(f"AI-GEL: ontology seeded ({r['seeded']} nodes)")
+    except Exception as e:
+        print("AI-GEL: ontology autoseed skipped:", e)
+    yield
+
+app = FastAPI(title="AI-GEL", version="0.3.0", description="Open-source autonomous generative engineering lab", lifespan=_lifespan)
 engine=EngineeringEngine(); jobs:dict[str,JobResponse]={}
+
+from ai_gel.api.ontology_router import router as _ontology_router
+from ai_gel.api.sim_router import router as _sim_router
+app.include_router(_ontology_router)
+app.include_router(_sim_router)
+
+@app.get('/version')
+def version():
+    import platform, fastapi, pydantic
+    return {'app': 'AI-GEL', 'api': '0.3.0', 'git_sha': os.getenv('AI_GEL_GIT_SHA', 'dev'),
+            'python': platform.python_version(), 'fastapi': fastapi.__version__,
+            'pydantic': pydantic.VERSION, 'platform': platform.platform()}
 @app.get('/health')
-def health(): return {'status':'ok','tools':{'openscad':bool(find_tool('openscad')),'freecad':bool(find_tool('FreeCADCmd') or find_tool('freecadcmd')),'gmsh':bool(find_tool('gmsh')),'calculix':bool(find_tool('ccx')),'openfoam':bool(find_tool('simpleFoam'))}}
+def health():
+    from ai_gel.memory.store import embedding_status
+    tools={'openscad':bool(find_tool('openscad')),'freecad':bool(find_tool('FreeCADCmd') or find_tool('freecadcmd') or os.getenv('AI_GEL_FREECAD_PYTHON')),'gmsh':bool(find_tool('gmsh')),'calculix':bool(find_tool('ccx')),'openfoam':bool(find_tool('icoFoam'))}
+    try: emb=embedding_status()
+    except Exception as e: emb={'backend':'error','detail':str(e)[:200]}
+    return {'status':'ok','tools':tools,'database':bool(os.getenv('AI_GEL_DATABASE_URL')),'embedding':emb}
 @app.post('/v1/jobs',response_model=JobResponse)
 def create_job(request:EngineeringJobRequest):
     inc('cad_jobs'); r=engine.execute(request);jobs[r.id]=r; inc('cad_jobs_succeeded' if r.state.value=='succeeded' else 'cad_jobs_failed'); return r
@@ -26,6 +71,21 @@ def create_job(request:EngineeringJobRequest):
 def get_job(job_id:str):
     if job_id not in jobs: raise HTTPException(404,'Job not found in this API process')
     return jobs[job_id]
+@app.get('/v1/jobs')
+def list_jobs(limit:int=50):
+    # History survives API restarts: result.json is persisted per job directory.
+    out=[]
+    if ROOT.exists():
+        for d in sorted((p for p in ROOT.iterdir() if p.is_dir() and p.name!='agent_sessions'),key=lambda p:p.stat().st_mtime,reverse=True)[:max(1,min(limit,200))]:
+            f=d/'result.json'
+            if f.is_file():
+                try:
+                    r=json.loads(f.read_text(encoding='utf-8'));m=r.get('metrics',{})
+                    out.append({'id':d.name,'name':r.get('name','(unnamed)'),'state':r.get('state','?'),
+                                'volume_mm3':m.get('volume_mm3'),'watertight':m.get('watertight'),
+                                'artifacts':len(r.get('artifacts',[])),'modified':d.stat().st_mtime})
+                except Exception: continue
+    return {'items':out}
 @app.get('/v1/artifacts/{job_id}/{filename}')
 def artifact(job_id:str,filename:str):
     try: return FileResponse(artifact_path(job_id, filename))
@@ -36,14 +96,17 @@ def mesh_inspect(path:str):
     except (PermissionError, FileNotFoundError) as e: raise HTTPException(403,str(e))
 @app.post('/v1/cae/static')
 def static_fea(request:StaticAnalysisRequest):
-    # FEA job folder is selected from absolute model path; standalone paths use an isolated run folder.
+    # The input mesh must live inside the workspace; a raw absolute path would
+    # hand Gmsh/CalculiX read access to any file on the host.
     import uuid
+    try: request.stl_path=str(job_file(request.stl_path))
+    except (PermissionError,FileNotFoundError) as e: raise HTTPException(403,str(e))
     d=ROOT/('fea_'+uuid.uuid4().hex[:12]);d.mkdir(parents=True)
     try: return StaticFeaAdapter().execute(request,d)
     except Exception as e: raise HTTPException(422,str(e))
 class ProjectIn(BaseModel): name:str; brief:str; metadata:dict={}
 class NodeIn(BaseModel): project_id:str; node_type:str; name:str; description:str; properties:dict={}
-class SearchIn(BaseModel): query:str; limit:int=Field(default=8,ge=1,le=50)
+class SearchIn(BaseModel): query:str; limit:int=Field(default=8,ge=1,le=50); project_id:str|None=None
 @app.post('/v1/memory/projects')
 def project(x:ProjectIn,request:Request):
     try:
@@ -56,11 +119,61 @@ def project(x:ProjectIn,request:Request):
 def node(x:NodeIn):
     try:return {'id':EngineeringMemory().add_node(x.project_id,x.node_type,x.name,x.description,x.properties)}
     except Exception as e:raise HTTPException(503,str(e))
+class EdgeIn(BaseModel): source_id:str; target_id:str; relation:str=Field(min_length=1,max_length=80); properties:dict={}
+@app.post('/v1/memory/edges')
+def edge(x:EdgeIn,request:Request):
+    try:
+     pid=x.properties.pop('project_id',None)
+     if pid: assert_project_access(request,pid,write=True)
+     EngineeringMemory().link(x.source_id,x.target_id,x.relation,x.properties);return {'status':'linked'}
+    except Exception as e:raise HTTPException(503,str(e))
 @app.post('/v1/memory/search')
 def memory_search(x:SearchIn):
-    try:return {'items':EngineeringMemory().retrieve(x.query,x.limit)}
+    try:return {'items':EngineeringMemory().retrieve(x.query,x.limit,project_id=x.project_id)}
     except Exception as e:raise HTTPException(503,str(e))
-class DocumentIn(BaseModel): title:str; text:str=''; sections:list[dict]=[]; filename:str='document'
+@app.get('/v1/memory/embeddings/status')
+def embeddings_status():
+    from ai_gel.memory.store import embedding_status
+    return embedding_status()
+@app.post('/v1/memory/embeddings/test')
+def embeddings_test():
+    # Actionable answer to "RAG не подключается": fires a real probe through the
+    # effective backend and reports the measured dimension against the schema.
+    from ai_gel.memory.store import embedding_status, reset_embedding_probe
+    try:
+        v=EngineeringMemory().embedding('AI-GEL embedding connection probe: planetary gear mounting')
+        st=embedding_status(); st['probe']='ok'; st['measured_dimension']=len(v)
+        return st
+    except Exception as e:
+        st=embedding_status(); st['probe']='failed'; st['error']=str(e)[:400]; reset_embedding_probe()
+        raise HTTPException(503,st)
+class DocumentIn(BaseModel): title:str; text:str=''; sections:list[dict]=[]; filename:str=Field(default='document',pattern=r'^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$')
+class IngestIn(BaseModel):
+    project_id:str; title:str=Field(min_length=1,max_length=300); text:str|None=None; path:str|None=None
+    doc_type:str=Field(default='engineering_document',max_length=80)
+    chunk_size:int=Field(default=1400,ge=400,le=8000); overlap:int=Field(default=180,ge=0,le=1000)
+@app.post('/v1/memory/ingest')
+def memory_ingest(x:IngestIn):
+    # Ингест документа в RAG: текст нарезается чанками с перекрытием, каждый чанк —
+    # семантический узел, обвязанный рёбрами вокруг узла-источника.
+    text=x.text or ''
+    if x.path:
+        try:
+            p=job_file(x.path); text=text or (read_docx(p) if p.suffix.lower()=='.docx' else read_pdf(p))
+        except (PermissionError,FileNotFoundError) as e: raise HTTPException(403,str(e))
+    if len(text.strip())<20: raise HTTPException(422,'no text to ingest (pass text or a readable docx/pdf path)')
+    try:
+        mem=EngineeringMemory()
+        root=mem.add_node(x.project_id,'document',x.title,text[:2000],{'doc_type':x.doc_type,'length':len(text)})
+        step=max(1,x.chunk_size-x.overlap); chunks=[text[i:i+x.chunk_size] for i in range(0,len(text),step)]
+        prev=None
+        for i,ch in enumerate(chunks[:200]):
+            nid=mem.add_node(x.project_id,'document_chunk',f'{x.title} part {i+1}',ch,{'source_node':root,'index':i})
+            mem.link(root,nid,'contains')
+            if prev: mem.link(prev,nid,'next_chunk')
+            prev=nid
+        return {'document_node':root,'chunks':min(len(chunks),200)}
+    except Exception as e:raise HTTPException(503,str(e))
 @app.post('/v1/tools/documents/docx')
 def docx(x:DocumentIn):
     p=ROOT/(x.filename+'.docx'); create_docx(p,x.title,x.sections or [{'heading':'Content','text':x.text}]);return {'path':str(p)}
@@ -166,7 +279,87 @@ def assistant_chat(x:ChatIn):
 from ai_gel.solvers.external import OpenFoamAdapter,ElmerAdapter,GetDPAdapter
 from psycopg import connect
 import os, json, uuid
-class QueueIn(BaseModel): kind:str=Field(pattern='^cad$'); payload:dict
+from ai_gel.agent_loop import Session as AgentSession, start_runner as agent_start_runner
+
+class AgentSessionIn(BaseModel):
+    brief:str=Field(min_length=10,max_length=20000)
+    fields:dict={}
+    project_id:str|None=None; provider_id:str|None=None; model:str|None=None
+    max_iterations:int=Field(default=8,ge=1,le=50)
+    max_hours:float=Field(default=2.0,gt=0,le=48)
+@app.post('/v1/agent/sessions')
+def agent_session_create(x:AgentSessionIn):
+    s=AgentSession.create(x.brief,x.fields,x.provider_id,x.model,x.project_id,x.max_iterations,x.max_hours)
+    mode=agent_start_runner(s.id)
+    return {'id':s.id,'runner':mode,'status':'queued'}
+@app.get('/v1/agent/sessions')
+def agent_session_list():
+    out=[]
+    base=(AgentSession('x').dir).parent
+    if base.exists():
+        for d in sorted(base.iterdir()):
+            f=d/'session.json'
+            if f.is_file():
+                try:
+                    st=json.loads(f.read_text(encoding='utf-8'))
+                    out.append({'id':st['id'],'brief':st['brief'][:120],'status':st['status'],
+                                'iteration':st['iteration'],'artifacts':len(st['artifacts']),
+                                'created_at':st['created_at'],'updated_at':st['updated_at']})
+                except Exception: continue
+    return {'items':sorted(out,key=lambda z:z['updated_at'],reverse=True)}
+def _agent_session_or_404(session_id:str)->AgentSession:
+    if not session_id.replace('-','').isalnum(): raise HTTPException(400,'bad session id')
+    s=AgentSession(session_id)
+    if not s.exists(): raise HTTPException(404,'Agent session not found')
+    return s
+@app.get('/v1/agent/sessions/{session_id}')
+def agent_session_status(session_id:str):
+    s=_agent_session_or_404(session_id)
+    return {'session':s.load(),'event_count':len(s.events_after(0,100000))}
+@app.get('/v1/agent/sessions/{session_id}/events')
+def agent_session_events(session_id:str,after:int=0):
+    s=_agent_session_or_404(session_id)
+    evs=s.events_after(after)
+    return {'events':evs,'next':(evs[-1]['n'] if evs else after),'status':s.load()['status']}
+@app.post('/v1/agent/sessions/{session_id}/stop')
+def agent_session_stop(session_id:str):
+    s=_agent_session_or_404(session_id); s.write_control({'stop':True})
+    return {'status':'stop_requested'}
+@app.post('/v1/agent/sessions/{session_id}/resume')
+def agent_session_resume(session_id:str):
+    s=_agent_session_or_404(session_id); st=s.load()
+    if st['status'] not in ('stopped','failed','done','awaiting_input'): raise HTTPException(409,f"session is {st['status']}")
+    if st['status']=='done': raise HTTPException(409,'session is done; start a new one for further work')
+    s.write_control({'stop':False}); st['status']='queued'; s.save(st)
+    mode=agent_start_runner(s.id)
+    return {'id':s.id,'runner':mode,'status':'queued'}
+
+class AgentAnswersIn(BaseModel):
+    answers: dict = {}
+    free_text: str | None = Field(default=None, max_length=4000)
+    skip_questions: bool = False
+
+@app.post('/v1/agent/sessions/{session_id}/answers')
+def agent_session_answers(session_id:str, x:AgentAnswersIn):
+    """Answer the agent's clarifying questions (session is in awaiting_input)."""
+    from ai_gel.agent_loop import apply_answers
+    s=_agent_session_or_404(session_id); st=s.load()
+    if st['status']!='awaiting_input': raise HTTPException(409,f"session is {st['status']}, not awaiting_input")
+    applied=apply_answers(st, {} if x.skip_questions else x.answers, x.free_text)
+    if x.skip_questions: applied['skipped']=True
+    st['status']='queued'; s.save(st); s.write_control({'stop':False})
+    s.emit('intake','Ответы пользователя приняты: '+(', '.join(sorted(applied)) or 'пропущено'),{'applied':applied})
+    mode=agent_start_runner(s.id)
+    return {'id':s.id,'runner':mode,'status':'queued','applied':applied}
+@app.get('/v1/agent/sessions/{session_id}/files/{relpath:path}')
+def agent_session_file(session_id:str,relpath:str):
+    s=_agent_session_or_404(session_id)
+    try: p=s.safe_file(relpath)
+    except PermissionError: raise HTTPException(403,'path escapes session')
+    if not p.is_file(): raise HTTPException(404,'file not found')
+    return FileResponse(p)
+
+class QueueIn(BaseModel): kind:str=Field(pattern='^(cad|agent|sim)$'); payload:dict
 @app.post('/v1/queue')
 def enqueue(x:QueueIn):
  url=os.getenv('AI_GEL_DATABASE_URL')
@@ -198,6 +391,13 @@ def annotations(project_id:str,request:Request):
  with connect(url) as c:return {'items':[dict(zip(['id','job_id','kind','point_mm','normal','payload','created_at'],r)) for r in c.execute('SELECT id,job_id,kind,point_mm,normal,payload,created_at FROM engineering_annotations WHERE project_id=%s ORDER BY created_at',(project_id,)).fetchall()]}
 from ai_gel.auth import gate
 app.middleware('http')(gate)
+try:
+    from ai_gel import config as _cfg
+    from ai_gel.core.http_shields import install_shields
+    _shields = install_shields(app, _cfg.security())
+    print("AI-GEL: http shields:", _shields)
+except Exception as e:
+    print("AI-GEL: http shields skipped:", e)
 from ai_gel.tools.manufacturing import slice_cura
 @app.get('/v1/jobs/compare/{left_id}/{right_id}')
 def compare_jobs(left_id:str,right_id:str):
@@ -207,7 +407,7 @@ def compare_jobs(left_id:str,right_id:str):
  try:
   a,b=load(left_id),load(right_id);keys=sorted(set(a)|set(b));return {'left':left_id,'right':right_id,'metrics':[{'metric':k,'left':a.get(k),'right':b.get(k),'delta':(b[k]-a[k] if isinstance(a.get(k),(int,float)) and isinstance(b.get(k),(int,float)) else None)} for k in keys]}
  except FileNotFoundError:raise HTTPException(404,'One or both persisted job results not found')
-class SliceIn(BaseModel): stl_path:str; profile_path:str; output_name:str='model.gcode'
+class SliceIn(BaseModel): stl_path:str; profile_path:str; output_name:str=Field(default='model.gcode',pattern=r'^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$')
 @app.post('/v1/tools/manufacturing/slice')
 def slice_model(x:SliceIn):
  try:
@@ -220,6 +420,7 @@ def create_token(x:TokenIn,request:Request):
  if getattr(request.state,'role',None)!='admin':raise HTTPException(403,'Admin role required')
  import secrets
  token='agel_'+secrets.token_urlsafe(32);i=str(uuid.uuid4());url=os.getenv('AI_GEL_DATABASE_URL')
+ if not url:raise HTTPException(503,'AI_GEL_DATABASE_URL is not configured')
  with connect(url) as c:c.execute('INSERT INTO api_tokens(id,name,token_hash,role) VALUES(%s,%s,%s,%s)',(i,x.name,__import__('ai_gel.auth',fromlist=['digest']).digest(token),x.role))
  return {'id':i,'token':token,'warning':'Store this token now; it is never returned again.'}
 

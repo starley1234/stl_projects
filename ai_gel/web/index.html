@@ -1,18 +1,749 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI-GEL Lab</title><style>body{font:15px system-ui;background:#111827;color:#e5e7eb;margin:0}header{padding:16px 7%;background:#1f2937;display:flex;gap:12px;align-items:center;flex-wrap:wrap}main{max-width:1200px;margin:auto;padding:20px;display:grid;grid-template-columns:1fr 1fr;gap:18px}.card{background:#1f2937;padding:16px;border-radius:10px}textarea,input,select,button{width:100%;box-sizing:border-box;margin:6px 0;padding:9px;border-radius:6px;border:0}button{background:#14b8a6;color:#062e2b;font-weight:bold;cursor:pointer}button:disabled{opacity:.5;cursor:wait}.muted{color:#9ca3af}.green{color:#34d399}.amber{color:#fbbf24}.red,.error{color:#fb7185}.ok{color:#34d399}pre{white-space:pre-wrap;overflow:auto;max-height:300px;background:#111827;padding:8px;border-radius:5px}#viewer{height:300px;background:#111;border-radius:5px}.header-field{min-width:210px;flex:1}</style></head><body><header><b>AI-GEL</b><span class="muted">Engineering Lab</span><select id="providerSelect" class="header-field"><option value="">Загрузка provider…</option></select><input id="modelInput" class="header-field" placeholder="Модель для текущей работы"><span id="apiStatus" class="muted">Подключение…</span></header><main><section class="card"><h3>Инженерное интервью</h3><textarea id="briefInput" rows="5" placeholder="Опишите изделие и условия работы"></textarea><button id="clarifyBtn">Проверить готовность ТЗ</button><div id="questions"></div></section><section class="card"><h3>OpenSCAD job</h3><textarea id="scadInput" rows="8">difference(){cube([60,30,8]);translate([10,15,-1])cylinder(h=10,d=4);}</textarea><button id="buildBtn">Построить и проверить</button><pre id="result">Здесь появится результат job.</pre></section><section class="card"><h3>3D-аннотация грани → FEA</h3><div id="viewer"></div><p class="muted">Кликните по поверхности модели: будут заполнены координаты и нормаль.</p><input id="pointInput" value="0,0,0" placeholder="point mm: x,y,z"><input id="normalInput" value="0,0,1" placeholder="normal: x,y,z"><input id="forceInput" value="-100" placeholder="force N"><button id="annotateBtn">Создать нагрузку</button><pre id="annotationResult"></pre></section><section class="card"><h3>AI assistant</h3><textarea id="promptInput" rows="4" placeholder="Спросите об инженерном решении"></textarea><button id="chatBtn">Спросить выбранную модель</button><button id="agentBtn">Инженерный агент: RAG-консультация по ТЗ</button><pre id="answer"></pre></section></main><script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script><script type="module">
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI-GEL — Инженерная лаборатория</title>
+<style>
+:root{--bg:#0b1120;--panel:#111a2e;--panel2:#16223c;--line:#243353;--text:#dbe4f5;--muted:#8494b3;--acc:#14b8a6;--acc2:#0891b2;--ok:#34d399;--warn:#fbbf24;--err:#fb7185}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;gap:14px;align-items:center;padding:12px 22px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20;flex-wrap:wrap}
+.logo{font-weight:800;font-size:17px;letter-spacing:.5px}.logo span{color:var(--acc)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:6px;background:var(--muted)}
+.dot.ok{background:var(--ok)}.dot.err{background:var(--err)}
+header .spacer{flex:1}
+select,input,textarea,button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+textarea{width:100%;resize:vertical}
+button{cursor:pointer;background:var(--acc);border:0;color:#04211c;font-weight:600;padding:8px 16px}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
+button.danger{background:var(--err);color:#3d0b12}
+button:disabled{opacity:.45;cursor:wait}
+.header-field{min-width:170px}
+nav{display:flex;gap:4px;padding:8px 22px 0;background:var(--panel)}
+nav button{background:transparent;color:var(--muted);border-radius:8px 8px 0 0;border:1px solid transparent;border-bottom:0;padding:9px 20px;font-weight:600}
+nav button.active{background:var(--bg);color:var(--text);border-color:var(--line)}
+main{padding:20px 22px;max-width:1560px;margin:0 auto}
+.grid2{display:grid;grid-template-columns:minmax(360px,5fr) minmax(300px,4fr);gap:16px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.card h3{margin:0 0 12px;font-size:15px;display:flex;align-items:center;gap:8px}
+.muted{color:var(--muted)}.small{font-size:12px}
+.badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700;background:var(--panel2);border:1px solid var(--line)}
+.badge.ok{color:var(--ok)}.badge.warn{color:var(--warn)}.badge.err{color:var(--err)}.badge.info{color:#7dd3fc}
+.progress{height:8px;background:var(--panel2);border-radius:99px;overflow:hidden;margin:8px 0}
+.progress i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .4s}
+.qblock{border-left:3px solid var(--acc2);padding:8px 12px;margin:10px 0;background:var(--panel2);border-radius:0 8px 8px 0}
+.qblock .opts button{margin:4px 6px 0 0}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:10px 0}
+.fields label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.list{max-height:340px;overflow:auto}
+.list .item{padding:9px 10px;border:1px solid var(--line);border-radius:9px;margin-bottom:8px;cursor:pointer;background:var(--panel2)}
+.list .item:hover{border-color:var(--acc2)}
+.list .item.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.log{background:#0a0f1e;border:1px solid var(--line);border-radius:10px;height:380px;overflow:auto;padding:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.log .ev{padding:5px 8px;border-radius:6px;margin-bottom:3px;border-left:3px solid var(--line)}
+.log .ev .k{font-weight:700;margin-right:8px}
+.log .ev .t{color:var(--muted);margin-right:8px;font-size:11px}
+.ev.kind-build,.ev.kind-done{border-color:var(--ok)}.ev.kind-design,.ev.kind-intake,.ev.kind-rag{border-color:var(--acc2)}
+.ev.kind-clarify{border-color:var(--warn);background:#241b0c}
+.ev.kind-optimize{border-color:#a78bfa}.ev.kind-error{border-color:var(--err);background:#2a1218}
+.ev.warn{background:#241b0c}.ev.kind-vlm,.ev.kind-dfm,.ev.kind-cost{border-color:var(--warn)}
+.ev details{margin-top:4px}.ev summary{cursor:pointer;color:var(--muted)}
+.ev pre{white-space:pre-wrap;margin:6px 0 0;background:#060a14;padding:8px;border-radius:6px;max-height:260px;overflow:auto}
+.gallery{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+.gallery figure{margin:0;width:190px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px}
+.gallery img{width:100%;border-radius:6px;cursor:pointer;display:block}
+.gallery figcaption{font-size:11px;color:var(--muted);margin-top:6px;word-break:break-all}
+.chips span{background:var(--panel2);border:1px solid var(--line);border-radius:99px;padding:2px 9px;margin:2px;display:inline-block;font-size:11.5px}
+table.metrics{border-collapse:collapse;width:100%;font-size:12.5px}
+table.metrics td{padding:4px 8px;border-bottom:1px solid var(--line)}
+table.metrics td:first-child{color:var(--muted)}
+.hidden{display:none!important}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;max-width:640px;width:92vw}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+#viewer{height:340px;background:#070b16;border-radius:10px;position:relative;overflow:hidden}
+#viewer .hint{position:absolute;left:10px;top:8px;font-size:11px;color:var(--muted);pointer-events:none}
+.fab{position:fixed;right:22px;bottom:22px;border-radius:99px;padding:14px 22px;box-shadow:0 8px 28px rgba(0,0,0,.5);z-index:30}
+.imgmodal{position:fixed;inset:0;background:rgba(0,0,0,.82);display:flex;align-items:center;justify-content:center;z-index:50;cursor:zoom-out}
+.imgmodal img{max-width:92vw;max-height:90vh;border-radius:8px}
+.kbd{font-family:ui-monospace,monospace;background:var(--panel2);padding:1px 6px;border-radius:5px;border:1px solid var(--line)}
+@media (max-width:1000px){.grid2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">AI-GEL <span>Engineering Lab</span></div>
+  <span><i class="dot" id="apiDot"></i><span id="apiStatus" class="muted">подключение…</span></span>
+  <span class="badge" id="embChip" title="клик — живой probe embedding-подключения RAG" style="cursor:pointer">embed…</span>
+  <div class="spacer"></div>
+  <select id="providerSelect" class="header-field" title="LLM/VLM провайдер"><option value="">provider…</option></select>
+  <input id="modelInput" class="header-field" placeholder="модель (опционально)">
+  <button class="ghost" id="tokenBtn" title="Bearer token для production-режима">🔑 token</button>
+</header>
+<nav>
+  <button class="active" data-tab="agent">🤖 Агент</button>
+  <button data-tab="cad">🧊 Быстрый CAD</button>
+  <button data-tab="onto">🧬 Онтология</button>
+  <button data-tab="sim">🌊 Симуляции</button>
+  <button data-tab="rag">🧠 Память / RAG</button>
+</nav>
+<main>
+  <!-- ============================ AGENT ============================ -->
+  <section id="tab-agent">
+    <div class="grid2">
+      <div class="card">
+        <h3>📋 Новое инженерное задание</h3>
+        <textarea id="briefInput" rows="4" placeholder="Опишите задачу: что за изделие, нагрузки, материал, условия. Например: кронштейн датчика на стену, нагрузка 80 Н, PETG, FDM-печать"></textarea>
+        <div class="row" style="margin-top:8px">
+          <button class="ghost" id="analyzeBtn">Анализ ТЗ</button>
+          <span id="readyBadge" class="badge">готовность ?</span>
+        </div>
+        <div class="progress"><i id="readyBar" style="width:0"></i></div>
+        <div id="questions"></div>
+        <div class="fields">
+          <div><label>Материал</label><select id="f_material"><option value="">—</option><option value="pla">PLA</option><option value="petg">PETG</option><option value="abs">ABS</option><option value="metal">Металл</option></select></div>
+          <div><label>Нагрузка, Н</label><input id="f_load_n" type="number" placeholder="60"></div>
+          <div><label>Ширина, мм</label><input id="f_width_mm" type="number" placeholder="60"></div>
+          <div><label>Крепление</label><select id="f_mounting"><option value="">—</option><option value="bolts">Болты</option><option value="clamp">Зажим</option><option value="adhesive">Клей</option></select></div>
+          <div><label>Среда</label><select id="f_environment"><option value="">—</option><option value="indoor">Помещение</option><option value="outdoor">Улица</option><option value="harsh">Агрессивная</option></select></div>
+          <div><label>Изготовление</label><select id="f_manufacturing"><option value="">—</option><option value="fdm">FDM</option><option value="cnc">ЧПУ</option><option value="molding">Литьё</option></select></div>
+          <div><label>Движок</label><select id="f_engine"><option value="">auto</option><option value="openscad">OpenSCAD</option><option value="freecad">FreeCAD</option></select></div>
+          <div><label>Итерации ≤</label><input id="f_iters" type="number" value="8" min="1" max="50"></div>
+          <div><label>Лимит, ч ≤</label><input id="f_hours" type="number" value="2" min="0.1" max="48" step="0.5"></div>
+        </div>
+        <div class="row">
+          <button id="startAgentBtn">▶ Запустить агента</button>
+          <span class="muted small">агент: LLM+инструменты или эвристика, шаги и промежуточные результаты — в ленте</span>
+        </div>
+      </div>
+      <div class="card">
+        <h3>🗂 Сессии <button class="ghost small" id="refreshSessions" style="padding:2px 10px;font-size:12px">обновить</button></h3>
+        <div id="sessionsList" class="list muted small">пока пусто</div>
+      </div>
+    </div>
+    <div class="card hidden" id="sessionView">
+      <h3>🛰 Сессия <span class="kbd" id="svId"></span>
+        <span class="badge" id="svStatus">—</span>
+        <span class="badge info" id="svIter">итерация 0</span>
+        <span class="spacer" style="flex:1"></span>
+        <button class="danger small" id="stopBtn">■ остановить</button>
+        <button class="ghost small hidden" id="resumeBtn">⟲ возобновить</button>
+      </h3>
+      <div class="progress"><i id="svProgress" style="width:2%"></i></div>
+      <div class="row small muted" id="svSummary"></div>
+      <div id="svClarify"></div>
+      <div class="gallery" id="svGallery"></div>
+      <h3 style="margin-top:14px">Лента событий</h3>
+      <div class="log" id="svLog"></div>
+    </div>
+    <div class="card">
+      <h3>🧭 3D-просмотр и FEA-помощник</h3>
+      <div id="viewer"><div class="hint">ЛКМ вращать · колесо зум · ПКМ панорама · клик по грани → точка/нормаль</div></div>
+      <div class="row">
+        <input id="pointInput" value="0,0,0" style="width:170px" title="точка, мм">
+        <input id="normalInput" value="0,0,1" style="width:130px" title="нормаль">
+        <input id="forceInput" type="number" value="-100" style="width:110px" title="сила, Н">
+        <button class="ghost" id="annotateBtn">В boundary-селектор</button>
+        <span class="small muted" id="annotateResult"></span>
+      </div>
+    </div>
+  </section>
+  <!-- ============================ QUICK CAD ============================ -->
+  <section class="hidden" id="tab-cad">
+    <div class="grid2">
+      <div class="card">
+        <h3>⚙️ OpenSCAD job</h3>
+        <input id="jobName" placeholder="имя job" value="browser design" style="width:100%;margin-bottom:8px">
+        <textarea id="scadInput" rows="10" style="font-family:ui-monospace,monospace">difference(){cube([60,30,8]);translate([10,15,-1])cylinder(h=10,d=4);}</textarea>
+        <input id="paramsInput" placeholder='параметры JSON, напр. {"DEV":"housing","w":70}' style="width:100%;margin:8px 0">
+        <div class="row"><button id="buildBtn">Построить и проверить</button><span class="small muted">STL + рендеры + PDF + метрики</span></div>
+      </div>
+      <div class="card">
+        <h3>История jobs</h3>
+        <div id="jobsList" class="list muted small">—</div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Результат</h3>
+      <div id="cadResult" class="muted small">здесь появятся метрики</div>
+      <div class="gallery" id="cadGallery"></div>
+    </div>
+  </section>
+  <!-- ============================ MEMORY ============================ -->
+  <section class="hidden" id="tab-rag">
+    <div class="grid2">
+      <div class="card">
+        <h3>🔎 Семантический + графовый поиск</h3>
+        <div class="row"><input id="ragQuery" placeholder="напр. планетарный венец крепление" style="flex:1"><button id="ragSearchBtn">Найти</button></div>
+        <input id="ragProject" placeholder="project_id (необязательно)" style="width:100%;margin-top:8px">
+        <div id="ragResults" style="margin-top:12px" class="muted small">—</div>
+      </div>
+      <div class="card">
+        <h3>➕ Новый узел памяти</h3>
+        <div class="row"><button class="ghost" id="newProjectBtn">создать проект</button><span class="kbd" id="projectIdHint"></span></div>
+        <input id="nodeProject" placeholder="project_id" style="width:100%;margin:8px 0">
+        <input id="nodeName" placeholder="имя узла (напр. ring gear z=63)" style="width:100%;margin-bottom:8px">
+        <input id="nodeType" placeholder="тип: part/material/tooling…" value="part" style="width:100%;margin-bottom:8px">
+        <textarea id="nodeDesc" rows="3" placeholder="описание" style="width:100%"></textarea>
+        <button id="addNodeBtn" style="margin-top:8px">Добавить узел</button>
+        <div class="small muted" id="addNodeResult" style="margin-top:6px"></div>
+        <h3 style="margin-top:18px">📥 Ингест документа в RAG</h3>
+        <input id="ingTitle" placeholder="название документа" style="width:100%;margin-bottom:8px">
+        <textarea id="ingText" rows="5" placeholder="текст документа (или путь к docx/pdf в workspace ниже)" style="width:100%"></textarea>
+        <input id="ingPath" placeholder="опц.: путь к docx/pdf относительно workspace" style="width:100%;margin:8px 0">
+        <button id="ingestBtn">Загрузить в память</button>
+        <div class="small muted" id="ingestResult" style="margin-top:6px"></div>
+      </div>
+    </div>
+  </section>
+  <!-- ============================ ONTOLOGY ============================ -->
+  <section class="hidden" id="tab-onto">
+    <div class="grid2">
+      <div class="card">
+        <h3>🧬 Библиотека узлов-деталей</h3>
+        <div class="row">
+          <input id="ontQuery" placeholder="поиск: втулка, фланец, крепление…" style="flex:1">
+          <button id="ontSearchBtn">Найти</button>
+          <button class="ghost" id="ontListBtn">Все</button>
+        </div>
+        <div class="small muted" style="margin:8px 0">Сильная модель один раз описывает деталь; слабой достаточно выбрать узел и переопределить пару параметров.</div>
+        <div id="ontResults" class="list" style="max-height:520px"></div>
+      </div>
+      <div>
+        <div class="card">
+          <h3>✍️ Куратор онтологии (сильная модель)</h3>
+          <textarea id="ontTopic" rows="2" placeholder="тема: крепёж для вакуумного захвата, stl-корпуса энкодеров…"></textarea>
+          <div class="fields">
+            <div><label>Узлов ≤</label><input id="ontCount" type="number" value="5" min="1" max="12"></div>
+          </div>
+          <div class="row">
+            <button id="ontCurateBtn">Сгенерировать узлы</button>
+            <button class="ghost" id="ontSeedBtn">Базовая библиотека (8 узлов)</button>
+          </div>
+          <div id="ontCurateResult" class="small muted" style="margin-top:8px"></div>
+        </div>
+        <div class="card">
+          <h3>🤝 Подбор по задаче (для слабой модели)</h3>
+          <textarea id="ontBrief" rows="2" placeholder="например: нужна втулка с буртиком под ось 8 мм"></textarea>
+          <div class="row" style="margin-top:8px">
+            <button id="ontAdviseBtn">Подобрать и построить</button>
+          </div>
+          <div id="ontAdviseResult" class="small muted" style="margin-top:8px"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <!-- ============================ SIMULATIONS ============================ -->
+  <section class="hidden" id="tab-sim">
+    <div class="grid2">
+      <div class="card">
+        <h3>🌊 Канал: поток и перепад давления</h3>
+        <div class="fields">
+          <div><label>Зазор H, мм</label><input id="flH" type="number" value="10"></div>
+          <div><label>Длина L, мм</label><input id="flL" type="number" value="500"></div>
+          <div><label>Ширина W, мм</label><input id="flW" type="number" value="50"></div>
+          <div><label>Скорость, м/с</label><input id="flV" type="number" value="0.02" step="0.01" placeholder="или расход ↓"></div>
+          <div><label>Расход, л/мин</label><input id="flQ" type="number" value="" step="0.1" placeholder="если указан, скорость игнорится"></div>
+          <div><label>Жидкость</label><select id="flFluid"><option value="water">Вода</option><option value="air">Воздух</option><option value="oil_iso32">Масло ISO32</option><option value="glycol40">Гликоль 40%</option></select></div>
+          <div><label>Солвер</label><select id="flSolver"><option value="internal">internal (формулы)</option><option value="auto">auto: internal + OpenFOAM-проверка</option><option value="openfoam">только OpenFOAM</option></select></div>
+        </div>
+        <div class="row"><button id="flRunBtn">Рассчитать поток</button></div>
+        <div id="flResult" style="margin-top:10px"></div>
+      </div>
+      <div class="card">
+        <h3>⚡ Поля: электростатика и магнитостатика (2D)</h3>
+        <div class="row" style="margin-bottom:8px">
+          <select id="emMode"><option value="electrostatics">Электростатика (конденсатор)</option><option value="magnetostatics">Магнитостатика (провод/катушка)</option></select>
+        </div>
+        <div class="fields">
+          <div><label>Домен X, мм</label><input id="emLx" type="number" value="80"></div>
+          <div><label>Домен Y, мм</label><input id="emLy" type="number" value="60"></div>
+          <div><label>Сетка nx</label><input id="emNx" type="number" value="101"></div>
+          <div><label>Сетка ny</label><input id="emNy" type="number" value="81"></div>
+          <div id="emErWrap"><label>εr среды</label><input id="emEr" type="number" value="1"></div>
+          <div id="emMrWrap" class="hidden"><label>μr среды</label><input id="emMr" type="number" value="1"></div>
+        </div>
+        <div id="emCondWrap">
+          <label class="small muted">Проводники JSON [{shape:rect|disk, x0,y0,x1,y1|r, voltage}]</label>
+          <textarea id="emCond" rows="3" style="font-family:ui-monospace,monospace">[{"shape":"rect","x0":0,"y0":25,"x1":80,"y1":28,"voltage":10},{"shape":"rect","x0":0,"y0":32,"x1":80,"y1":35,"voltage":0}]</textarea>
+        </div>
+        <div id="emCurrWrap" class="hidden">
+          <label class="small muted">Токи JSON [{shape:wire,x,y,i_a} | {shape:rect,x0,y0,x1,y1,j_a_mm2}]</label>
+          <textarea id="emCurr" rows="3" style="font-family:ui-monospace,monospace">[{"shape":"wire","x":40,"y":30,"i_a":10}]</textarea>
+        </div>
+        <label class="small muted">Пробы (необязательно) JSON [{x,y}]</label>
+        <textarea id="emProbes" rows="1" style="font-family:ui-monospace,monospace">[]</textarea>
+        <div class="row" style="margin-top:8px"><button id="emRunBtn">Рассчитать поле</button></div>
+        <div id="emResult" style="margin-top:10px"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>🗺 Доступные кейсы (для LLM/клиента: GET /v1/sim/cases)</h3>
+      <div id="simCases" class="small muted">—</div>
+    </div>
+  </section>
+</main>
+<button class="fab" id="chatFab">💬 Ассистент</button>
+<dialog id="chatDialog">
+  <h3 style="margin-top:0">Инженерный ассистент (RAG + LLM)</h3>
+  <textarea id="chatInput" rows="4" placeholder="Вопрос или ТЗ для RAG-консультации"></textarea>
+  <div class="row" style="margin-top:8px">
+    <button id="consultBtn">RAG-консультация</button>
+    <button class="ghost" id="plainChatBtn">просто chat</button>
+    <button class="ghost" onclick="document.getElementById('chatDialog').close()">закрыть</button>
+  </div>
+  <pre id="chatAnswer" class="log" style="height:220px;margin-top:10px;font-family:inherit">—</pre>
+</dialog>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
 import * as THREE from 'three';
-import {STLLoader} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/STLLoader.js';
-const $=id=>document.getElementById(id), status=$('apiStatus'), provider=$('providerSelect'), model=$('modelInput');
-const getCookie=k=>{const m=document.cookie.match('(^|;) ?'+k+'=([^;]*)(;|$)');return m?decodeURIComponent(m[2]):''}; const putCookie=(k,v)=>document.cookie=k+'='+encodeURIComponent(v)+';max-age=31536000;path=/';
-function show(el,value,isError=false){el.textContent=typeof value==='string'?value:JSON.stringify(value,null,2);el.className=isError?'error':''}
-async function api(path,options={}){const r=await fetch(path,options);const text=await r.text();let data;try{data=JSON.parse(text)}catch{data={detail:text}}if(!r.ok)throw new Error(data.detail||`${r.status} ${r.statusText}`);return data}
-async function init(){try{const health=await api('/health');status.textContent='API подключён';status.className='ok';const x=await api('/v1/providers');provider.innerHTML='';if(!x.items.length){provider.innerHTML='<option value="">Provider не настроен — CAD работает, AI chat нет</option>';return}for(const p of x.items){const o=document.createElement('option');o.value=p.id;o.textContent=p.name+(p.is_default?' (default)':'');provider.append(o)}provider.value=getCookie('aigel_provider')||provider.value;model.value=getCookie('aigel_model')||x.items.find(p=>p.id===provider.value)?.default_model||''}catch(e){status.textContent='Ошибка API: '+e.message;status.className='error';provider.innerHTML='<option value="">Provider недоступен</option>';console.error(e)}}
-function saveAI(){putCookie('aigel_provider',provider.value);putCookie('aigel_model',model.value)}provider.addEventListener('change',saveAI);model.addEventListener('change',saveAI);
-$('clarifyBtn').onclick=async()=>{try{const x=await api('/v1/agent/clarify',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({brief:$('briefInput').value,fields:{}})});$('questions').innerHTML=`<p class="${x.level}">Готовность ТЗ: ${x.score}% (${x.level})</p>`+x.questions.map(q=>`<p><b>${q.question}</b><br>${q.options.map(o=>`<button type="button">${o.label}</button>`).join('')}</p>`).join('')}catch(e){show($('questions'),'Ошибка: '+e.message,true)}};
-$('buildBtn').onclick=async()=>{const b=$('buildBtn');b.disabled=true;show($('result'),'Выполняется OpenSCAD job…');try{const x=await api('/v1/jobs',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'browser design',source:$('scadInput').value})});show($('result'),x);const stl=x.artifacts?.find(a=>a.kind==='mesh');if(stl)loadStl('/v1/artifacts/'+stl.path)}catch(e){show($('result'),'Ошибка: '+e.message,true)}finally{b.disabled=false}};
-$('annotateBtn').onclick=async()=>{try{const x=await api('/v1/cae/annotations/to-boundary',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({point_mm:$('pointInput').value.split(',').map(Number),normal:$('normalInput').value.split(',').map(Number),kind:'force',magnitude_n:Number($('forceInput').value)})});show($('annotationResult'),x)}catch(e){show($('annotationResult'),'Ошибка: '+e.message,true)}};
-$('chatBtn').onclick=async()=>{const b=$('chatBtn');b.disabled=true;saveAI();try{show($('answer'),await api('/v1/assistant/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({messages:[{role:'user',content:$('promptInput').value}],provider_id:provider.value||null,model:model.value||null})}))}catch(e){show($('answer'),'Ошибка LLM: '+e.message,true)}finally{b.disabled=false}};
-$('agentBtn').onclick=async()=>{const b=$('agentBtn');b.disabled=true;saveAI();try{const brief=$('briefInput').value||$('promptInput').value;show($('answer'),await api('/v1/agent/consult',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({brief,provider_id:provider.value||null,model:model.value||null})}))}catch(e){show($('answer'),'Ошибка агента: '+e.message,true)}finally{b.disabled=false}};
-const host=$('viewer'),scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(45,host.clientWidth/host.clientHeight,.1,1e5),renderer=new THREE.WebGLRenderer({antialias:true}),ray=new THREE.Raycaster(),pointer=new THREE.Vector2();renderer.setSize(host.clientWidth,host.clientHeight);host.append(renderer.domElement);scene.add(new THREE.HemisphereLight(0xffffff,0x222222,3));let mesh;camera.position.set(80,80,80);(function draw(){requestAnimationFrame(draw);renderer.render(scene,camera)})();
-function loadStl(url){new STLLoader().load(url,g=>{if(mesh)scene.remove(mesh);g.computeBoundingBox();mesh=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:0x14b8a6,roughness:.65}));scene.add(mesh);const c=g.boundingBox.getCenter(new THREE.Vector3()),s=g.boundingBox.getSize(new THREE.Vector3()).length();mesh.position.sub(c);camera.position.set(s,s,s);camera.lookAt(0,0,0)},undefined,e=>show($('annotationResult'),'STL viewer error: '+e.message,true))}
-renderer.domElement.addEventListener('click',e=>{if(!mesh)return;const r=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(pointer,camera);const hit=ray.intersectObject(mesh)[0];if(hit){const p=hit.point.clone().sub(mesh.position),n=hit.face.normal.clone().transformDirection(mesh.matrixWorld);$('pointInput').value=[p.x,p.y,p.z].map(x=>x.toFixed(3)).join(',');$('normalInput').value=[n.x,n.y,n.z].map(x=>x.toFixed(3)).join(',')}});init();
-</script></body></html>
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {STLLoader} from 'three/addons/loaders/STLLoader.js';
+
+const $=id=>document.getElementById(id);
+const state={providers:[],sessions:[],selected:null,cursor:0,pollTimer:null,viewTimer:null,lastJobId:null};
+const putLS=(k,v)=>localStorage.setItem(k,v), getLS=k=>localStorage.getItem(k)||'';
+
+function authHeaders(h={}){const t=getLS('aigel_token'); if(t) h['Authorization']='Bearer '+t; return h}
+async function api(path,options={}){
+  options.headers=authHeaders(options.headers||{});
+  const r=await fetch(path,options); const text=await r.text();
+  let data; try{data=JSON.parse(text)}catch{data={detail:text}}
+  if((r.status===401||r.status===403)&&!getLS('aigel_token')) askToken();
+  if(!r.ok) throw new Error(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail));
+  return data;
+}
+function askToken(){const t=prompt('AI-GEL token (Bearer, из POST /v1/admin/tokens):',getLS('aigel_token')); if(t!==null){putLS('aigel_token',t.trim()); init()}}
+$('tokenBtn').onclick=askToken;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));
+  document.querySelectorAll('main>section').forEach(s=>s.classList.toggle('hidden',s.id!=='tab-'+b.dataset.tab));
+});
+
+/* ---------------- init / providers ---------------- */
+async function init(){
+  try{
+    const h=await api('/health'); $('apiStatus').textContent='API OK · '+Object.entries(h.tools).filter(([,v])=>v).map(([k])=>k).join(', ');
+    $('apiStatus').className=''; $('apiDot').className='dot ok';
+    updEmbChip(h.embedding);
+  }catch(e){$('apiStatus').textContent='API: '+e.message; $('apiDot').className='dot err'}
+  try{
+    const x=await api('/v1/providers'); state.providers=x.items||[];
+    const sel=$('providerSelect'); sel.innerHTML='';
+    if(!state.providers.length){sel.innerHTML='<option value="">LLM не настроен (эвристика)</option>'}
+    else{sel.innerHTML='<option value="">provider по умолчанию</option>'+state.providers.map(p=>`<option value="${p.id}">${esc(p.name)}${p.is_default?' ★':''}</option>`).join('')}
+    sel.value=getLS('aigel_provider'); $('modelInput').value=getLS('aigel_model');
+  }catch(e){$('providerSelect').innerHTML='<option value="">provider недоступен</option>'}
+  refreshSessions(); refreshJobs();
+}
+function updEmbChip(e){
+  if(!e){$('embChip').textContent='embed: ?';return}
+  $('embChip').textContent='embed: '+e.backend+(e.probe?' · probe '+e.probe:'');
+  $('embChip').className='badge '+(e.backend==='fallback'?'warn':'ok');
+  $('embChip').title=(e.detail||'')+(e.error?('\n'+e.error):'')+'\nклик — живой probe';
+}
+$('embChip').onclick=async()=>{$('embChip').textContent='embed: probe…';try{const x=await api('/v1/memory/embeddings/test',{method:'POST'});updEmbChip(x)}catch(e){updEmbChip(e.detail&&!e.message?{backend:'failed',detail:e.detail,error:e.error||''}:{backend:'failed',detail:e.message})}};
+const saveAI=()=>{putLS('aigel_provider',$('providerSelect').value);putLS('aigel_model',$('modelInput').value)};
+$('providerSelect').addEventListener('change',saveAI);$('modelInput').addEventListener('change',saveAI);
+
+/* ---------------- ТЗ analysis ---------------- */
+function fieldsFromUI(){
+  const f={};
+  const m=$('f_material').value; if(m) f.material=m;
+  const l=parseFloat($('f_load_n').value); if(!isNaN(l)) f.load_n=l;
+  const w=parseFloat($('f_width_mm').value); if(!isNaN(w)) f.width_mm=w;
+  if($('f_mounting').value) f.mounting=$('f_mounting').value;
+  if($('f_environment').value) f.environment=$('f_environment').value;
+  if($('f_manufacturing').value) f.manufacturing=$('f_manufacturing').value;
+  if($('f_engine').value) f.engine=$('f_engine').value;
+  return f;
+}
+function setField(k,v){
+  const map={material:'f_material',load_n:'f_load_n',mounting:'f_mounting',environment:'f_environment',manufacturing:'f_manufacturing'};
+  const el=$(map[k]); if(!el) return;
+  if(el.tagName==='SELECT'){const o=[...el.options].find(o=>o.value===String(v).toLowerCase()); if(o) el.value=o.value}
+  else el.value=v;
+}
+async function analyzeBrief(){
+  try{
+    const x=await api('/v1/agent/clarify',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({brief:$('briefInput').value,fields:fieldsFromUI()})});
+    $('readyBadge').textContent=`готовность ${x.score}% · ${x.level}`;
+    $('readyBadge').className='badge '+(x.level==='green'?'ok':x.level==='amber'?'warn':'err');
+    $('readyBar').style.width=x.score+'%';
+    $('questions').innerHTML=x.questions.map(q=>`<div class="qblock"><b>${esc(q.question)}</b><div class="small muted">${esc(q.reason)}</div><div class="opts">${q.options.map(o=>`<button class="ghost small" data-k="${q.id}" data-v="${o.id}">${esc(o.label)}</button>`).join('')}</div></div>`).join('');
+    $('questions').querySelectorAll('button').forEach(b=>b.onclick=()=>{setField(b.dataset.k,b.dataset.v); analyzeBrief()});
+  }catch(e){$('questions').innerHTML=`<div class="qblock" style="border-color:var(--err)">Ошибка: ${esc(e.message)}</div>`}
+}
+$('analyzeBtn').onclick=analyzeBrief;
+
+/* ---------------- agent sessions ---------------- */
+async function startAgent(){
+  const brief=$('briefInput').value.trim();
+  if(brief.length<10){alert('Опишите задание подробнее (>=10 символов)'); return}
+  $('startAgentBtn').disabled=true;
+  try{
+    const x=await api('/v1/agent/sessions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({
+      brief, fields:fieldsFromUI(), provider_id:$('providerSelect').value||null, model:$('modelInput').value||null,
+      max_iterations:parseInt($('f_iters').value)||8, max_hours:parseFloat($('f_hours').value)||2})});
+    await refreshSessions(); selectSession(x.id);
+  }catch(e){alert('Запуск не удался: '+e.message)}
+  finally{$('startAgentBtn').disabled=false}
+}
+$('startAgentBtn').onclick=startAgent;
+async function refreshSessions(){
+  try{
+    const x=await api('/v1/agent/sessions'); state.sessions=x.items;
+    $('sessionsList').className='list';
+    $('sessionsList').innerHTML=x.items.length?x.items.map(s=>`<div class="item ${state.selected===s.id?'sel':''}" data-id="${s.id}">
+      <div class="row"><span class="badge ${s.status==='done'?'ok':s.status==='running'?'info':s.status==='stopped'?'warn':'err'}">${s.status}</span>
+      <span class="small muted">it ${s.iteration} · ${s.artifacts} art.</span></div>
+      <div class="small">${esc(s.brief)}</div></div>`).join(''):'<span class="muted small">сессий пока нет</span>';
+    $('sessionsList').querySelectorAll('.item').forEach(el=>el.onclick=()=>selectSession(el.dataset.id));
+  }catch(e){}
+}
+$('refreshSessions').onclick=refreshSessions;
+function selectSession(id){
+  state.selected=id; state.cursor=0; $('svLog').innerHTML=''; $('svId').textContent=id;
+  $('sessionView').classList.remove('hidden'); refreshSessions();
+  clearInterval(state.pollTimer); pollSession(); state.pollTimer=setInterval(pollSession,1600);
+}
+const kindColor={error:'err',done:'ok'};
+async function pollSession(){
+  if(!state.selected) return;
+  try{
+    const x=await api(`/v1/agent/sessions/${state.selected}/events?after=${state.cursor}`);
+    state.cursor=x.next;
+    for(const ev of x.events) renderEvent(ev);
+    const st=(await api(`/v1/agent/sessions/${state.selected}`)).session;
+    $('svStatus').textContent=st.status;
+    $('svStatus').className='badge '+(st.status==='done'?'ok':st.status==='running'?'info':st.status==='stopped'?'warn':'err');
+    $('svIter').textContent='итерация '+st.iteration;
+    $('svSummary').textContent=st.summary||st.brief.slice(0,140);
+    $('svProgress').style.width=(st.status==='done'?100:Math.min(95,8+st.event_count*6))+'%';
+    $('stopBtn').classList.toggle('hidden',st.status!=='running'&&st.status!=='queued');
+    $('resumeBtn').classList.toggle('hidden',!(st.status==='stopped'||st.status==='failed'));
+    renderClarify(st);
+    if(st.status!=='running'&&st.status!=='queued'){clearInterval(state.pollTimer); state.pollTimer=null}
+    renderGallery(st);
+  }catch(e){console.warn(e)}
+}
+function renderGallery(st){
+  const imgs=(st.artifacts||[]).filter(a=>a.mime&&a.mime.startsWith('image/'));
+  const docs=(st.artifacts||[]).filter(a=>['document','report'].includes(a.kind)||a.kind==='mesh');
+  let html=imgs.slice(-8).map(a=>`<figure><img loading="lazy" src="/v1/artifacts/${a.path}" data-big="/v1/artifacts/${a.path}" onerror="this.parentElement.style.display='none'"><figcaption>${esc(a.label)} · ${esc(a.path)}</figcaption></figure>`).join('');
+  html+=docs.map(a=>{
+    const href=a.kind==='document'?`/v1/agent/sessions/${st.id}/files/${a.path}`:`/v1/artifacts/${a.path}`;
+    return `<figure style="width:auto;min-width:150px"><div class="row" style="height:60px;align-items:center;justify-content:center;font-size:26px">${a.kind==='mesh'?'🧊':'📄'}</div><figcaption><a style="color:var(--acc)" href="${href}" target="_blank">${esc(a.label)}</a>${a.kind==='mesh'?` · <a style="color:var(--acc)" href="#" data-stl="/v1/artifacts/${a.path}">в 3D</a>`:''}</figcaption></figure>`;
+  }).join('');
+  $('svGallery').innerHTML=html;
+  $('svGallery').querySelectorAll('img').forEach(i=>i.onclick=()=>showImg(i.dataset.big));
+  $('svGallery').querySelectorAll('[data-stl]').forEach(a=>a.onclick=e=>{e.preventDefault(); loadStl(a.dataset.stl); $('viewer').scrollIntoView({behavior:'smooth'})});
+}
+function showImg(src){const d=document.createElement('div'); d.className='imgmodal'; d.innerHTML=`<img src="${src}">`; d.onclick=()=>d.remove(); document.body.append(d)}
+function renderEvent(ev){
+  const d=document.createElement('div');
+  d.className='ev kind-'+ev.kind+(ev.level==='warn'?' warn':'');
+  let extra='';
+  const p=ev.payload||{};
+  if(p.preview){extra+=`<div><img src="/v1/artifacts/${p.preview}" style="max-width:230px;border-radius:6px;margin-top:6px;cursor:pointer" data-big="/v1/artifacts/${p.preview}"></div>`}
+  if(p.metrics){extra+=`<details><summary>метрики</summary><pre>${esc(JSON.stringify(p.metrics,null,1))}</pre></details>`}
+  else if(Object.keys(p).length){extra+=`<details><summary>данные</summary><pre>${esc(JSON.stringify(p,null,1))}</pre></details>`}
+  d.innerHTML=`<span class="t">${ev.ts.slice(11,19)}</span><span class="k">${ev.kind}</span><span>${esc(ev.message)}</span>${extra}`;
+  d.querySelectorAll('img[data-big]').forEach(i=>i.onclick=()=>showImg(i.dataset.big));
+  $('svLog').append(d); $('svLog').scrollTop=$('svLog').scrollHeight;
+}
+$('stopBtn').onclick=async()=>{if(state.selected) await api(`/v1/agent/sessions/${state.selected}/stop`,{method:'POST'})};
+$('resumeBtn').onclick=async()=>{if(state.selected){await api(`/v1/agent/sessions/${state.selected}/resume`,{method:'POST'}); selectSession(state.selected)}};
+
+/* ---------------- quick CAD ---------------- */
+$('buildBtn').onclick=async()=>{
+  const b=$('buildBtn'); b.disabled=true; $('cadResult').textContent='Строится OpenSCAD job…';
+  let params={};
+  if($('paramsInput').value.trim()){try{params=JSON.parse($('paramsInput').value)}catch(e){alert('параметры не JSON: '+e.message); b.disabled=false; return}}
+  try{
+    const x=await api('/v1/jobs',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:$('jobName').value||'browser design',source:$('scadInput').value,parameters:params})});
+    state.lastJobId=x.id;
+    $('cadResult').innerHTML=x.state==='succeeded'
+      ?`<span class="badge ok">succeeded</span> <span class="kbd">${x.id}</span><table class="metrics">${Object.entries(x.metrics).map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`
+      :`<span class="badge err">failed</span><pre>${esc(x.message)}</pre>`;
+    const arts=x.artifacts||[];
+    $('cadGallery').innerHTML=arts.map(a=>{
+      if(a.mime.startsWith('image/')) return `<figure><img src="/v1/artifacts/${a.path}" data-big="/v1/artifacts/${a.path}"><figcaption>${esc(a.kind)}</figcaption></figure>`;
+      return `<figure style="width:auto;min-width:140px"><div class="row" style="height:60px;align-items:center;justify-content:center;font-size:24px">${a.kind==='mesh'?'🧊':'📄'}</div><figcaption><a style="color:var(--acc)" target="_blank" href="/v1/artifacts/${a.path}">${a.kind}</a>${a.kind==='mesh'?` · <a style="color:var(--acc)" href="#" data-stl="/v1/artifacts/${a.path}">в 3D</a>`:''}</figcaption></figure>`;
+    }).join('');
+    $('cadGallery').querySelectorAll('img').forEach(i=>i.onclick=()=>showImg(i.dataset.big));
+    $('cadGallery').querySelectorAll('[data-stl]').forEach(a=>a.onclick=e=>{e.preventDefault(); loadStl(a.dataset.stl)});
+    const stl=arts.find(a=>a.kind==='mesh'); if(stl) loadStl('/v1/artifacts/'+stl.path);
+    refreshJobs();
+  }catch(e){$('cadResult').innerHTML=`<span class="badge err">ошибка</span> ${esc(e.message)}`}
+  finally{b.disabled=false}
+};
+async function refreshJobs(){
+  try{
+    const x=await api('/v1/jobs?limit=30');
+    $('jobsList').className='list';
+    $('jobsList').innerHTML=x.items.length?x.items.map(j=>`<div class="item" data-id="${j.id}">
+      <div class="row"><span class="badge ${j.state==='succeeded'?'ok':'err'}">${j.state}</span><span class="small muted">${j.volume_mm3??'?'} мм³</span></div>
+      <div class="small">${esc(j.name)} <span class="muted">· ${j.id}</span></div></div>`).join(''):'<span class="muted small">jobs пока нет</span>';
+    $('jobsList').querySelectorAll('.item').forEach(el=>el.onclick=async()=>{
+      try{const stl=await fetch(`/v1/artifacts/${el.dataset.id}/model.stl`,{headers:authHeaders()}); if(stl.ok) loadStl(`/v1/artifacts/${el.dataset.id}/model.stl`)}catch(e){}
+    });
+  }catch(e){}
+}
+
+/* ---------------- memory / RAG ---------------- */
+$('ragSearchBtn').onclick=async()=>{
+  $('ragResults').textContent='поиск…';
+  try{
+    const body={query:$('ragQuery').value,limit:10}; if($('ragProject').value.trim()) body.project_id=$('ragProject').value.trim();
+    const x=await api('/v1/memory/search',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    $('ragResults').className='';
+    $('ragResults').innerHTML=x.items.length?x.items.map(it=>{
+      const s=Math.max(0,Math.min(1,it.similarity));
+      return `<div class="item" style="cursor:default">
+        <div class="row"><b>${esc(it.name)}</b><span class="badge">${esc(it.node_type)}</span><span class="muted small">${esc(it.project_name||'')}</span></div>
+        <div class="progress" style="height:5px;margin:6px 0"><i style="width:${Math.round(s*100)}%"></i></div>
+        <div class="small muted">${esc(it.description||'').slice(0,160)}</div>
+        <div class="chips">${(it.related||[]).map(r=>`<span>↔ ${esc(r.name)} (d${r.depth})</span>`).join('')}</div></div>`;
+    }).join(''):'<span class="muted small">ничего не найдено</span>';
+  }catch(e){$('ragResults').textContent='ошибка: '+e.message}
+};
+$('newProjectBtn').onclick=async()=>{
+  const name=prompt('Имя проекта:','мой проект'); if(!name) return;
+  try{const x=await api('/v1/memory/projects',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:name,brief:$('ragQuery').value||name,metadata:{ui:true}})});
+    $('nodeProject').value=x.id; $('projectIdHint').textContent=x.id.slice(0,8)+'…'; putLS('aigel_project',x.id)}catch(e){alert(e.message)}
+};
+$('nodeProject').value=getLS('aigel_project');
+$('addNodeBtn').onclick=async()=>{
+  try{await api('/v1/memory/nodes',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({project_id:$('nodeProject').value,node_type:$('nodeType').value,name:$('nodeName').value,description:$('nodeDesc').value,properties:{ui:true}})});
+    $('addNodeResult').textContent='✔ узел добавлен — попробуйте поиск'}catch(e){$('addNodeResult').textContent='ошибка: '+e.message}
+};
+
+$('ingestBtn').onclick=async()=>{
+  $('ingestResult').textContent='загружаю…';
+  const body={project_id:$('nodeProject').value,title:$('ingTitle').value||'документ'};
+  if($('ingText').value.trim()) body.text=$('ingText').value;
+  if($('ingPath').value.trim()) body.path=$('ingPath').value.trim();
+  try{const x=await api('/v1/memory/ingest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    $('ingestResult').textContent=`✔ документ в памяти: ${x.chunks} чанков (узел ${x.document_node.slice(0,8)}…)`}
+  catch(e){$('ingestResult').textContent='ошибка: '+e.message}
+};
+
+/* ---------------- FEA picker ---------------- */
+$('annotateBtn').onclick=async()=>{
+  try{
+    const x=await api('/v1/cae/annotations/to-boundary',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({
+      point_mm:$('pointInput').value.split(',').map(Number),normal:$('normalInput').value.split(',').map(Number),kind:'force',magnitude_n:Number($('forceInput').value)})});
+    $('annotateResult').textContent=JSON.stringify(x.boundary);
+  }catch(e){$('annotateResult').textContent='ошибка: '+e.message}
+};
+
+/* ---------------- assistant ---------------- */
+$('chatFab').onclick=()=>$('chatDialog').showModal();
+$('consultBtn').onclick=async()=>{
+  $('chatAnswer').textContent='думаю (RAG+LLM)…';
+  try{const x=await api('/v1/agent/consult',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({brief:$('chatInput').value,provider_id:$('providerSelect').value||null,model:$('modelInput').value||null})});
+    $('chatAnswer').textContent=x.answer.text+'\n\n—— прецеденты ('+x.rag_status+'):\n'+(x.precedents||[]).map(p=>`• [${p.similarity.toFixed(2)}] ${p.node_type}: ${p.name}`).join('\n');
+  }catch(e){$('chatAnswer').textContent='ошибка: '+e.message}
+};
+$('plainChatBtn').onclick=async()=>{
+  $('chatAnswer').textContent='думаю…';
+  try{const x=await api('/v1/assistant/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({messages:[{role:'user',content:$('chatInput').value}],provider_id:$('providerSelect').value||null,model:$('modelInput').value||null})});
+    $('chatAnswer').textContent=x.text;
+  }catch(e){$('chatAnswer').textContent='ошибка: '+e.message}
+};
+
+/* ---------------- 3D viewer ---------------- */
+const host=$('viewer');
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x070b16);
+const camera=new THREE.PerspectiveCamera(45,host.clientWidth/Math.max(1,host.clientHeight),.1,1e6);
+const renderer=new THREE.WebGLRenderer({antialias:true}); renderer.setSize(host.clientWidth,host.clientHeight); host.append(renderer.domElement);
+const controls=new OrbitControls(camera,renderer.domElement); controls.enableDamping=true;
+scene.add(new THREE.HemisphereLight(0xffffff,0x223344,3));
+const dl=new THREE.DirectionalLight(0xffffff,2); dl.position.set(1,2,3); scene.add(dl);
+let mesh=null;
+function loadStl(url){
+  new STLLoader().load(url,g=>{
+    if(mesh){scene.remove(mesh); mesh.geometry.dispose()}
+    g.computeBoundingBox(); g.computeVertexNormals();
+    mesh=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:0x14b8a6,roughness:.6,metalness:.1}));
+    scene.add(mesh);
+    const c=g.boundingBox.getCenter(new THREE.Vector3()),s=g.boundingBox.getSize(new THREE.Vector3()).length()||50;
+    mesh.position.sub(c); controls.target.set(0,0,0);
+    camera.position.set(s*.9,s*.7,s*.9); camera.near=s/100; camera.far=s*20; camera.updateProjectionMatrix();
+  },undefined,e=>console.warn('stl load',e));
+}
+renderer.domElement.addEventListener('click',e=>{
+  if(!mesh) return;
+  const r=renderer.domElement.getBoundingClientRect();
+  const ray=new THREE.Raycaster(),p=new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);
+  ray.setFromCamera(p,camera);
+  const hit=ray.intersectObject(mesh)[0];
+  if(hit){const pt=hit.point.clone().sub(mesh.position),n=hit.face.normal.clone().transformDirection(mesh.matrixWorld);
+    $('pointInput').value=[pt.x,pt.y,pt.z].map(v=>v.toFixed(3)).join(',');
+    $('normalInput').value=[n.x,n.y,n.z].map(v=>v.toFixed(3)).join(',')}
+});
+(function loop(){requestAnimationFrame(loop); controls.update(); renderer.render(scene,camera)})();
+new ResizeObserver(()=>{camera.aspect=host.clientWidth/Math.max(1,host.clientHeight);camera.updateProjectionMatrix();renderer.setSize(host.clientWidth,host.clientHeight)}).observe(host);
+
+/* ---------------- clarify (agent questions) ---------------- */
+function renderClarify(st){
+  const host=$('svClarify');
+  if(st.status!=='awaiting_input'||!(st.clarifying&&st.clarifying.questions&&st.clarifying.questions.length)){
+    if(host.innerHTML) host.innerHTML=''; return;
+  }
+  host.innerHTML=`<div class="qblock" style="border-color:var(--warn)"><b>Агент ждёт уточнений перед стартом</b>
+    ${st.clarifying.questions.map((q,i)=>`
+      <div style="margin-top:8px"><div><b>${i+1}. ${esc(q.question)}</b></div>
+      <div class="small muted">${esc(q.reason||'')}</div>
+      <div class="row" style="margin-top:4px">
+        ${q.options&&q.options.length?`<select data-q="${q.id}"><option value="">— выбрать…</option>${q.options.map(o=>`<option value="${o.id}">${esc(o.label)}</option>`).join('')}<option value="__custom">другое (поле справа)</option></select>`:''}
+        <input data-qt="${q.id}" placeholder="свой ответ" style="flex:1;min-width:140px">
+      </div></div>`).join('')}
+    <div style="margin-top:8px"><input id="clarifyFree" placeholder="комментарий свободно (необязательно)" style="width:100%"></div>
+    <div class="row" style="margin-top:8px">
+      <button id="clarifySend">Ответить и продолжить</button>
+      <button class="ghost" id="clarifySkip">Пропустить вопросы</button>
+    </div></div>`;
+  $('clarifySend').onclick=async()=>{
+    const answers={};
+    st.clarifying.questions.forEach(q=>{
+      const sel=host.querySelector(`select[data-q="${q.id}"]`);
+      const txt=host.querySelector(`input[data-qt="${q.id}"]`);
+      let v=txt&&txt.value.trim()?txt.value.trim():(sel&&sel.value&&sel.value!=='__custom'?sel.value:'');
+      if(v!==''){const n=parseFloat(v); answers[q.id]=(isFinite(n)&&String(n)===v)?n:v}
+    });
+    try{
+      await api(`/v1/agent/sessions/${st.id}/answers`,{method:'POST',headers:{'content-type':'application/json'},
+        body:JSON.stringify({answers,free_text:$('clarifyFree').value||null})});
+      host.innerHTML=''; selectSession(st.id);
+    }catch(e){alert('answers: '+e.message)}
+  };
+  $('clarifySkip').onclick=async()=>{
+    try{await api(`/v1/agent/sessions/${st.id}/answers`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({skip_questions:true})});host.innerHTML='';selectSession(st.id)}
+    catch(e){alert(e.message)}
+  };
+}
+
+/* ---------------- ontology ---------------- */
+function metricRows(m){return `<table class="metrics">${Object.entries(m||{}).slice(0,12).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${esc(typeof v==='object'?JSON.stringify(v):String(v))}</td></tr>`).join('')}</table>`}
+function ontNodeCard(n){
+  const params=(n.parameters||[]).map(p=>{
+    const def=p.default===undefined?'':p.default;
+    return `<div><label>${esc(p.label||p.name)}${p.unit&&p.unit!=='bool'&&p.unit!=='frac'&&p.unit!=='count'?', '+p.unit:''}</label>
+      <input data-on="${n.id}" data-op="${p.name}" value="${def==null?'':def}" ${p.options?`list="opts-${n.id}-${p.name}"`:''}>
+      ${p.options?`<datalist id="opts-${n.id}-${p.name}">${p.options.map(o=>`<option value="${o}">`).join('')}</datalist>`:''}</div>`;
+  }).join('');
+  return `<div class="item" style="cursor:default">
+    <div class="row"><b>${esc(n.name)}</b><span class="badge">${esc(n.category)}</span>
+      <span class="badge ${n.status==='validated'?'ok':'warn'}">${esc(n.status||'draft')}</span>
+      <span class="small muted">#${String(n.id).slice(0,8)}</span></div>
+    <div class="small muted" style="margin:6px 0">${esc(n.description||'')}</div>
+    <div class="fields">${params}</div>
+    <div class="row"><button class="ghost small" data-build="${n.id}">▶ Построить STL</button><span class="small muted" data-out="${n.id}"></span></div>
+  </div>`;
+}
+async function ontLoad(q){
+  $('ontResults').innerHTML='<span class="small muted">загрузка…</span>';
+  try{
+    const x=await api('/v1/ontology/nodes'+(q?('?query='+encodeURIComponent(q)):''));
+    $('ontResults').innerHTML=x.items.length?x.items.map(ontNodeCard).join(''):'<span class="small muted">узлов нет — нажмите «Базовая библиотека» или сгенерируйте куратором</span>';
+    $('ontResults').querySelectorAll('[data-build]').forEach(b=>b.onclick=async()=>{
+      const nid=b.dataset.build; const out=document.querySelector(`[data-out="${nid}"]`);
+      const params={};
+      document.querySelectorAll(`input[data-on="${nid}"]`).forEach(i=>{
+        if(i.value.trim()!==''){const n=parseFloat(i.value); params[i.dataset.op]=(isFinite(n)&&String(n)===i.value.trim())?n:i.value.trim()}
+      });
+      b.disabled=true; out.textContent='строю…';
+      try{const r=await api(`/v1/ontology/nodes/${nid}/instantiate`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({parameters:params,render_views:true})});
+        const j=r.job;
+        out.innerHTML=j.state==='succeeded'
+          ?` ✔ ${j.metrics.volume_mm3} мм³, watertight=${j.metrics.watertight} · <a style="color:var(--acc)" target="_blank" href="/v1/artifacts/${j.id}/model.stl">STL</a> · <a style="color:var(--acc)" target="_blank" href="/v1/artifacts/${j.id}/report.pdf">PDF</a> · <a style="color:var(--acc)" href="#" data-stl="/v1/artifacts/${j.id}/model.stl">3D</a>`
+          :` ✖ ${esc(j.message||'build failed')}`;
+        const a=out.querySelector('[data-stl]'); if(a) a.onclick=e=>{e.preventDefault();loadStl(a.dataset.stl)};
+      }catch(e){out.textContent=' ✖ '+e.message}
+      b.disabled=false;
+    });
+  }catch(e){$('ontResults').innerHTML='<span class="small muted">ошибка: '+esc(e.message)+'</span>'}
+}
+$('ontSearchBtn').onclick=()=>ontLoad($('ontQuery').value.trim());
+$('ontListBtn').onclick=()=>ontLoad('');
+$('ontCurateBtn').onclick=async()=>{
+  $('ontCurateResult').textContent='генерирую и валидирую (может занять минуту)…';
+  try{const x=await api('/v1/ontology/curate',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({topic:$('ontTopic').value||'универсальные крепёжные детали',count:parseInt($('ontCount').value)||5,provider_id:$('providerSelect').value||null,model:$('modelInput').value||null,build_validate:true})});
+    $('ontCurateResult').innerHTML=`✔ сохранено ${x.saved.length}, валидировано ${x.validated}, отклонено ${x.rejected.length}:<br>`+
+      x.saved.map(s=>`• ${esc(s.name)} (${s.category}) — ${s.status}`).join('<br>')+(x.rejected.length?'<br><span style="color:var(--warn)">'+x.rejected.map(r=>esc(r)).join('<br>')+'</span>':'');
+    ontLoad('');
+  }catch(e){$('ontCurateResult').textContent='ошибка: '+e.message}
+};
+$('ontSeedBtn').onclick=async()=>{
+  $('ontCurateResult').textContent='загружаю seed-библиотеку с build-валидацией…';
+  try{const x=await api('/v1/ontology/seed',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({build_validate:true})});
+    $('ontCurateResult').textContent=`✔ seed: ${x.seeded} узлов, валидировано ${x.validated}`; ontLoad('');
+  }catch(e){$('ontCurateResult').textContent='ошибка: '+e.message}
+};
+$('ontAdviseBtn').onclick=async()=>{
+  $('ontAdviseResult').textContent='ищу узел и прошу модель заполнить параметры…';
+  try{const x=await api('/v1/ontology/advise',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({brief:$('ontBrief').value||'универсальная деталь',limit:5,build:true,provider_id:$('providerSelect').value||null,model:$('modelInput').value||null})});
+    if(x.status==='empty_ontology'){$('ontAdviseResult').textContent='онтология пуста — сначала seed или curate'; return}
+    const b=x.build&&x.build.job;
+    $('ontAdviseResult').innerHTML=`узел <b>${esc(x.node.name)}</b> (${x.selection}${x.reason?', '+esc(x.reason):''})<br>`+
+      (b?(b.state==='succeeded'?`сборка ✔ ${b.metrics.volume_mm3} мм³ · <a style="color:var(--acc)" target="_blank" href="/v1/artifacts/${b.id}/model.stl">STL</a>`:'сборка ✖ '+esc(b.message||'')):'(без сборки)');
+  }catch(e){$('ontAdviseResult').textContent='ошибка: '+e.message}
+};
+
+/* ---------------- simulations ---------------- */
+function simLinks(r){
+  return (r.artifacts||[]).map(a=>` · <a style="color:var(--acc)" target="_blank" href="/v1/artifacts/${a.path}">${a.kind}</a>`).join('');
+}
+$('flRunBtn').onclick=async()=>{
+  $('flResult').innerHTML='<span class="small muted">считаю… (OpenFOAM-режим может занять десятки секунд)</span>';
+  const body={case:'channel',height_mm:Number($('flH').value),length_mm:Number($('flL').value),width_mm:Number($('flW').value),fluid:$('flFluid').value,solver:$('flSolver').value};
+  const q=parseFloat($('flQ').value), v=parseFloat($('flV').value);
+  if(!isNaN(q)) body.flow_rate_l_min=q; else if(!isNaN(v)) body.mean_velocity_m_s=v;
+  try{const x=await api('/v1/sim/flow',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    const m=x.metrics;
+    $('flResult').innerHTML=`<span class="badge ${m.regime==='laminar'?'ok':'warn'}">${m.regime}</span> <span class="small muted">солвер: ${esc(m.solver)}</span>
+      ${metricRows({Re:m.Re_Dh,'Δp, Па':m.pressure_drop_Pa,'vmax, м/с':m.vmax_m_s,'v̄, м/с':m.mean_velocity_m_s,'Q, л/мин':m.flow_rate_l_min,'τ wall, Па':m.wall_shear_Pa,'f (Darcy)':m.darcy_friction,'вх. участок, мм':m.entrance_length_mm})}
+      ${(m.warnings||[]).length?'<div class="small" style="color:var(--warn)">'+m.warnings.map(w=>'⚠ '+esc(w)).join('<br>')+'</div>':''}
+      ${m.openfoam?`<details><summary>OpenFOAM самопроверка</summary><pre class="small">${esc(JSON.stringify(m.openfoam,null,1))}</pre></details>`:''}
+      ${m.openfoam_error?`<div class="small" style="color:var(--warn)">OpenFOAM: ${esc(m.openfoam_error)}</div>`:''}
+      <div><img src="/v1/artifacts/${x.job_id}/profile.svg" style="max-width:300px;border-radius:8px;margin-top:6px"></div>
+      <div class="small muted">${simLinks(x)}</div>`;
+  }catch(e){$('flResult').innerHTML='<span class="badge err">ошибка</span> '+esc(e.message)}
+};
+function emModeToggle(){
+  const mag=$('emMode').value==='magnetostatics';
+  $('emCondWrap').classList.toggle('hidden',mag); $('emErWrap').classList.toggle('hidden',mag);
+  $('emCurrWrap').classList.toggle('hidden',!mag); $('emMrWrap').classList.toggle('hidden',!mag);
+}
+$('emMode').addEventListener('change',emModeToggle);
+$('emRunBtn').onclick=async()=>{
+  $('emResult').innerHTML='<span class="small muted">решаю Пуассона на сетке…</span>';
+  const mag=$('emMode').value==='magnetostatics';
+  let body={mode:$('emMode').value,domain_mm:[Number($('emLx').value),Number($('emLy').value)],grid:[parseInt($('emNx').value)||101,parseInt($('emNy').value)||81]};
+  try{
+    if(mag){body.mu_r=Number($('emMr').value)||1; body.currents=JSON.parse($('emCurr').value||'[]')}
+    else{body.eps_r=Number($('emEr').value)||1; body.conductors=JSON.parse($('emCond').value||'[]')}
+    const pr=($('emProbes').value||'').trim(); body.probes=pr?JSON.parse(pr):[];
+  }catch(e){$('emResult').innerHTML='<span class="badge err">JSON</span> '+esc(e.message); return}
+  try{const x=await api('/v1/sim/em',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    const m=x.metrics; const show={...m}; delete show.probes;
+    $('emResult').innerHTML=`${metricRows(show)}
+      ${(m.probes&&m.probes.length)?'<div class="small muted">пробы: '+m.probes.map(p=>`(${p.x_mm},${p.y_mm}) → `+(p['E_V_m']!==undefined?`V=${p.V?.toFixed?(+p.V).toFixed(2):p.V}, E=${(+p['E_V_m']).toFixed(1)} В/м`:`B=${(+p['B_mT']).toFixed(4)} мТл`)).join(' · ')+'</div>':''}
+      <div class="small muted">${simLinks(x)}</div>`;
+  }catch(e){$('emResult').innerHTML='<span class="badge err">ошибка</span> '+esc(e.message)}
+};
+async function loadSimCases(){
+  try{const x=await api('/v1/sim/cases');
+    $('simCases').innerHTML=`<div class="chips">${Object.keys(x.em).map(k=>`<span>EM: ${k}</span>`).join('')}${Object.keys(x.flow).map(k=>`<span>flow: ${k}</span>`).join('')}<span>openfoam: ${x.openfoam.available?'доступен':'недоступен'+(x.openfoam.reason?' ('+esc(x.openfoam.reason)+')':'')}</span></div>
+      <pre class="small" style="background:#060a14;padding:8px;border-radius:6px;overflow:auto;max-height:260px">${esc(JSON.stringify(x,null,1))}</pre>`;
+  }catch(e){$('simCases').textContent='—'}
+}
+
+init(); setInterval(refreshSessions,7000); loadSimCases(); emModeToggle();
+</script>
+</body>
+</html>
