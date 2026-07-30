@@ -1,0 +1,13 @@
+.git
+.env
+.venv
+__pycache__
+.pytest_cache
+*.pyc
+data/
+renders/
+exports/
+reports/
+tools/OpenSCAD-*.AppImage
+tools/squashfs-root/
+*.zip

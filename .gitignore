@@ -1,0 +1,17 @@
+# Generated CAD artefacts (reproducible from .scad files)
+renders/
+exports/
+reports/
+
+# Locally provisioned OpenSCAD snapshot / AppImage extraction
+tools/OpenSCAD-*.AppImage
+tools/squashfs-root/
+tools/*.deb
+
+# Python local environment artefacts
+.venv/
+__pycache__/
+*.py[cod]
+
+data/jobs/
+.env

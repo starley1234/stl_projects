@@ -1,0 +1,19 @@
+services:
+  ai-gel:
+    environment:
+      AI_GEL_AUTH_REQUIRED: "true"
+    expose: ["8000"]
+    ports: []
+  caddy:
+    image: caddy:2-alpine
+    ports: ["80:80", "443:443"]
+    environment:
+      AI_GEL_DOMAIN: ${AI_GEL_DOMAIN:?Set a real DNS name}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [ai-gel]
+volumes:
+  caddy_data:
+  caddy_config:
