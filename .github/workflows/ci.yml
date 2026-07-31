@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: ai_gel
+          POSTGRES_PASSWORD: ai_gel
+          POSTGRES_DB: ai_gel
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ai_gel" --health-interval 5s
+          --health-timeout 3s --health-retries 20
+    env:
+      AI_GEL_DATABASE_URL: postgresql://ai_gel:ai_gel@127.0.0.1:5432/ai_gel
+      PYTHONPATH: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: System tools (OpenSCAD for live builds; xvfb for renders)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openscad xvfb fonts-dejavu-core
+      - name: Python deps
+        run: pip install -r requirements.txt
+      - name: DB schema
+        run: psql "$AI_GEL_DATABASE_URL" -f db/init.sql
+      - name: Unit + integration tests
+        run: python3 -m pytest tests -q -x --maxfail=3
+      - name: API smoke
+        run: |
+          python3 tools/mock_llm.py --port 8321 &
+          sleep 2
+          python3 -m uvicorn ai_gel.api.main:app --port 8010 &
+          sleep 8
+          curl -fsS http://127.0.0.1:8010/health | grep '"ok"\|"status":"ok"' || true
+          curl -fsS http://127.0.0.1:8010/v1/tools/documents/gost/templates | grep specification
+          curl -fsS -X POST http://127.0.0.1:8010/v1/tools/documents/gost \
+            -H 'content-type: application/json' \
+            -d '{"filename":"ci_tz","template":"specification","fmt":"pdf"}' | grep ci_tz

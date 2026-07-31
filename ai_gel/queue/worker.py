@@ -41,9 +41,26 @@ def main():
                 from ai_gel.core.runtime import ROOT
                 import uuid as _uuid
                 d = ROOT / ('sim_' + _uuid.uuid4().hex[:12]); d.mkdir(parents=True)
-                if payload.get('sim') == 'em':
+                sim_kind = payload.get('sim')
+                if sim_kind == 'em':
                     from ai_gel.cae.fields import solve_em
                     r = solve_em(EmRequest(**payload['request']), d)
+                elif sim_kind == 'thermal':
+                    from ai_gel.cae.sim_schemas_ext import ThermalRequest
+                    from ai_gel.cae.thermal import solve_thermal
+                    r = solve_thermal(ThermalRequest(**payload['request']), d)
+                elif sim_kind == 'coil':
+                    from ai_gel.cae.sim_schemas_ext import CoilRequest
+                    from ai_gel.cae.inductance import solve_coil
+                    r = solve_coil(CoilRequest(**payload['request']), d)
+                elif sim_kind == 'coax':
+                    from ai_gel.cae.sim_schemas_ext import CoaxRequest
+                    from ai_gel.cae.getdp import solve_coax
+                    r = solve_coax(CoaxRequest(**payload['request']), d)
+                elif sim_kind == 'flow3d':
+                    from ai_gel.cae.sim_schemas_ext import Flow3DRequest
+                    from ai_gel.cae.openfoam3d import solve_flow3d
+                    r = solve_flow3d(Flow3DRequest(**payload['request']), d)
                 else:
                     from ai_gel.cae.flow import solve_flow
                     r = solve_flow(FlowRequest(**payload['request']), d)

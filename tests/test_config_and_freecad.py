@@ -33,7 +33,10 @@ rag: {top_k: 5, hop_depth: 3}
     importlib.reload(config)
     assert config.providers()[0]["name"] == "p1"
     assert config.embedding()["model"] == "emb"
-    assert config.rag() == {"top_k": 5, "hop_depth": 3}
+    rcfg = config.rag()
+    assert rcfg["top_k"] == 5 and rcfg["hop_depth"] == 3
+    # дефолты реранкера подставляются всегда
+    assert rcfg["rerank"] is True and rcfg["candidate_multiplier"] == 3
     monkeypatch.delenv("AI_GEL_CONFIG")
     importlib.reload(config)
 

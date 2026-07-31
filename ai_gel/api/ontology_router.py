@@ -158,3 +158,90 @@ def advise(x: AdviseIn):
         return _advise(x.brief, x.provider_id, x.model, x.limit, x.build, x.project_id)
     except Exception as e:
         raise HTTPException(502, str(e))
+
+
+# ---------------------------------------------------------------- versions & votes
+class VoteIn(BaseModel):
+    voter: str = Field(default="anonymous", max_length=80)
+    value: int = Field(description="+1 или -1")
+    note: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/nodes/{node_id}/vote")
+def vote_node(node_id: str, x: VoteIn):
+    """Community trust: один голос ±1 на (узел, голосующий); перевес разрешён."""
+    try:
+        return _store().vote(node_id, x.voter, x.value, x.note)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except Exception as e:
+        raise HTTPException(503, str(e))
+
+
+@router.get("/nodes/{node_id}/votes")
+def list_votes(node_id: str):
+    try:
+        return {"items": _store().votes(node_id)}
+    except Exception as e:
+        raise HTTPException(503, str(e))
+
+
+@router.get("/nodes/{node_id}/history")
+def node_history(node_id: str, limit: int = 50):
+    """Линейная история версий узла (новые первыми, без payload)."""
+    try:
+        return {"items": _store().history(node_id, limit)}
+    except Exception as e:
+        raise HTTPException(503, str(e))
+
+
+@router.get("/nodes/{node_id}/versions/{version}")
+def get_version(node_id: str, version: int):
+    try:
+        row = _store().get_version(node_id, version)
+    except Exception as e:
+        raise HTTPException(503, str(e))
+    if not row:
+        raise HTTPException(404, "ontology node version not found")
+    return dict(row)
+
+
+class RollbackIn(BaseModel):
+    version: int = Field(ge=1)
+    changed_by: str | None = Field(default=None, max_length=80)
+    note: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/nodes/{node_id}/rollback")
+def rollback_node(node_id: str, x: RollbackIn):
+    """Откат = публикация старой версии как НОВОЙ последней (история не переписывается)."""
+    try:
+        nid = _store().rollback(node_id, x.version, x.changed_by, x.note)
+        row = _store().get(nid)
+        return {"id": nid, "version": int(row["version"]), "rolled_back_to": x.version}
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except Exception as e:
+        raise HTTPException(503, str(e))
+
+
+class BatchIn(BaseModel):
+    rows: list[dict] = Field(min_length=1, max_length=200)
+    name_template: str = Field(default="{name}_{i}", max_length=120)
+    project_id: str | None = None
+
+
+@router.post("/nodes/{node_id}/batch")
+def batch_export(node_id: str, x: BatchIn):
+    """Таблица параметров → серия реальных сборок → STL-файлы + manifest + zip."""
+    from ai_gel.ontology.batch import batch_instantiate
+    try:
+        return batch_instantiate(node_id, x.rows, x.name_template, x.project_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except Exception as e:
+        raise HTTPException(503, str(e))

@@ -43,7 +43,7 @@ async def _lifespan(app):
         print("AI-GEL: ontology autoseed skipped:", e)
     yield
 
-app = FastAPI(title="AI-GEL", version="0.3.0", description="Open-source autonomous generative engineering lab", lifespan=_lifespan)
+app = FastAPI(title="AI-GEL", version="0.4.0", description="Open-source autonomous generative engineering lab", lifespan=_lifespan)
 engine=EngineeringEngine(); jobs:dict[str,JobResponse]={}
 
 from ai_gel.api.ontology_router import router as _ontology_router
@@ -180,6 +180,59 @@ def docx(x:DocumentIn):
 @app.post('/v1/tools/documents/pdf')
 def pdf(x:DocumentIn):
     p=ROOT/(x.filename+'.pdf'); create_pdf(p,x.title,x.text);return {'path':str(p)}
+
+class GostDocIn(BaseModel):
+    filename: str
+    template: str = 'specification'                  # ключ из GOST_TEMPLATES
+    fmt: str = 'docx'                                # docx | pdf
+    product_name: str | None = None
+    designation: str | None = None
+    org: str | None = None
+    title: str | None = None                         # переопределить наименование документа
+    sections: list[dict] | None = None               # или свой набор секций
+
+@app.get('/v1/tools/documents/gost/templates')
+def gost_templates():
+    from ai_gel.tools.gost_docs import GOST_TEMPLATES
+    return {'templates': {k: {'title': t.title, 'doc_code': t.doc_code, 'note': t.note,
+                              'sections': [h for h, _, _ in t.sections]}
+                          for k, t in GOST_TEMPLATES.items()}}
+
+@app.post('/v1/tools/documents/gost')
+def gost_document(x: GostDocIn):
+    """Документ по шаблону ЕСКД (ГОСТ 2.104/2.105) — docx или pdf с основной надписью."""
+    from ai_gel.tools.gost_docs import (GOST_TEMPLATES, template_sections,
+                                        create_gost_docx, create_gost_pdf)
+    try:
+        import re, uuid
+        if not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', x.filename):
+            raise ValueError('filename: только латиница/цифры/._-, до 80 символов')
+        if x.template not in GOST_TEMPLATES and not x.sections:
+            raise ValueError(f"неизвестный шаблон '{x.template}'; доступные: {sorted(GOST_TEMPLATES)}")
+        tpl = GOST_TEMPLATES.get(x.template)
+        title = x.title or (tpl.title if tpl else x.filename)
+        _, sections = template_sections(x.template) if tpl else (None, [])
+        sections = x.sections or [{'heading': h, 'structural': st, 'text': t}
+                                  for h, st, t in (tpl.sections if tpl else [])]
+        common = dict(title=title,
+                      product_name=x.product_name or title,
+                      designation=x.designation or f'AGEL-{uuid.uuid4().hex[:6].upper()}-{tpl.doc_code if tpl else "ДК"}',
+                      org=x.org or 'AI-GEL — генеративная инженерная лаборатория')
+        ddir = ROOT/('doc_'+x.filename); ddir.mkdir(parents=True, exist_ok=True)
+        if x.fmt == 'pdf':
+            p = ddir/(x.filename+'.pdf'); create_gost_pdf(p, sections=sections, **common)
+        elif x.fmt == 'docx':
+            p = ddir/(x.filename+'.docx'); create_gost_docx(p, sections=sections, **common)
+        else:
+            raise ValueError("fmt: 'docx' или 'pdf'")
+        return {'path': str(p), 'file': p.name,
+                'artifact': f'/v1/artifacts/{ddir.name}/{p.name}',
+                'template': x.template, 'title': title}
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except Exception as e:
+        raise HTTPException(500, str(e))
+
 @app.get('/v1/tools/documents/read')
 def read_document(path:str):
     try:

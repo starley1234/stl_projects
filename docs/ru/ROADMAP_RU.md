@@ -57,7 +57,12 @@
 - [x] Clarification interview и readiness score.
 - [x] Three.js STL viewer, face raycast и преобразование клика в FEA boundary selector.
 - [x] DFM FDM heuristics, cost estimator, COTS starter catalog, BOM, Word/PDF.
-- [x] PostgreSQL SKIP LOCKED worker queue.
+- [x] RAG stage-2: детерминированный прозрачный реранкер кандидатов (vsm/keyword/coverage/graph/recency, веса из конфига, разбор в выдаче) + общий ingest документов (REST/MCP/агент, версии spec_rev).
+- [x] Онтология: линейные версии узлов (history/version N/rollback), голосование ±1 на голосующего, измеряемая build-статистика instantiate, честная поправка доверия в поиске, серийный экспорт STL (batch → zip+manifest).
+- [x] Новые верифицированные симуляторы: тепло 2D (энергобаланс, аналитика), катушка (Гровер+Максвелл vs Уилер, 1.5%), коаксиал (аналитика + GetDP FEM: L′ 0.05%, C′ 0.004%), duct3d против точного серийного решения (0.77%), обдув STL в OpenFOAM (Cd сферы 1.1%, собственная интеграция полей в обход сломанного в Debian-сборке forceCoeffs).
+- [x] ГОСТ (ЕСКД) документы: основная надпись ГОСТ 2.104-2019 + оформление ГОСТ 2.105-2019 для docx/pdf; 4 шаблона (ТЗ, ПЗ, отчёт об испытаниях, отчёт о расчёте); REST/MCP/UI; агент выпускает spec.docx/summary.pdf в ЕСКД.
+- [x] Дружелюбная веб-морда: пошаговые вкладки, примеры-чипы, встроенная справка, статус-чипы (API/LLM/embedding), теплокарты, вкладка документов ЕСКД, подробная инструкция по настройке (docs/ru/CONFIG.md).
+- [x] PostgreSQL SKIP LOCKED worker queue (kind=sim для всех симуляторов).
 - [x] Optional bearer-token middleware, включаемый `AI_GEL_AUTH_REQUIRED=true`.
 - [x] CuraEngine integration contract и canonical FreeCAD manifest utility.
 
@@ -71,7 +76,7 @@
 
 ## Обязательные шаги перед production-использованием
 
-- [ ] Настроить CI: unit tests, Docker build, SAST, dependency scan.
+- [x] Настроить CI (GitHub Actions: pgvector service, openscad+xvfb, полный pytest, API smoke с mock-LLM и живым ГОСТ-эндпоинтом). SAST/dependency scan — далее.
 - [ ] Включить auth, создать bootstrap admin token в защищённом механизме, добавить RBAC enforcement по проектам.
 - [ ] Вынести секреты в Docker secrets/Vault, не ограничиваться `.env`.
 - [ ] Настроить reverse proxy, HTTPS, CORS, rate limits, backups и monitoring.

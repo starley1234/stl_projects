@@ -598,19 +598,45 @@ def _finalize(session: Session, state: dict) -> None:
                                                    "расчёт CalculiX и проверка инженером. DFM-замечания см. в событиях сессии."},
     ]
     try:
-        from ai_gel.tools.documents import create_docx, create_pdf
-        from ai_gel.memory.embedding import fallback_embedding  # noqa: keep import surface stable
+        from ai_gel.tools.gost_docs import create_gost_docx, create_gost_pdf
+        designation = f"AGEL-{session.id[:8].upper()}-ТЗ"
+        gost_sections = [
+            {"heading": "ВВЕДЕНИЕ", "structural": True,
+             "text": f"Настоящее техническое задание разработано автономным инженерным агентом "
+                     f"AI-GEL (сессия {session.id}). Основание: запрос пользователя.\n{brief}"},
+            {"heading": "1 Назначение и область применения", "structural": False,
+             "text": f"Изделие: {spec.get('name', '—')}.\nЗаполненные поля: {json.dumps(fields, ensure_ascii=False)}"},
+            {"heading": "2 Технические требования", "structural": False,
+             "text": f"Вариант: {spec.get('name', '—')} (rev.{spec.get('revision', 0)}, "
+                     f"{'LLM' if spec.get('origin') == 'llm' else 'эвристика'}).\n"
+                     f"Параметры: {json.dumps(spec.get('parameters', {}), ensure_ascii=False)}\n"
+                     + "\n".join("• " + a for a in spec.get("assumptions", []))},
+            {"heading": "3 Контроль и результаты итераций", "structural": False,
+             "text": "\n".join(f"итерация {h['iteration']}: объём {h.get('volume_mm3')} мм³, "
+                               f"герметичность {h.get('watertight')}, job {h['job_id']}" for h in hist) or "нет"},
+            {"heading": "ЗАКЛЮЧЕНИЕ", "structural": True,
+             "text": "Прочностная оценка эвристическая, не FEA. Перед производством — расчёт "
+                     "CalculiX и проверка инженером. DFM-замечания см. в событиях сессии."},
+        ]
         p = session.dir / "spec.docx"
-        create_docx(p, f"Спецификация — сессия {session.id}", sections)
-        state["artifacts"].append({"label": "Спецификация (docx)", "kind": "document",
+        create_gost_docx(p, title="Техническое задание",
+                         sections=gost_sections,
+                         product_name=spec.get("name", "Изделие AI-GEL"),
+                         designation=designation, doc_name="Техническое задание")
+        state["artifacts"].append({"label": "ТЗ по ГОСТ 2.105 (docx)", "kind": "document",
                                    "path": "spec.docx", "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"})
         p2 = session.dir / "summary.pdf"
-        create_pdf(p2, f"Итоги сессии {session.id}",
-                   "\n".join(f"{s['heading']}: {s['text'][:400]}" for s in sections))
-        state["artifacts"].append({"label": "Итоги (pdf)", "kind": "document", "path": "summary.pdf",
+        create_gost_pdf(p2, title="Пояснительная записка — итоги сессии",
+                        sections=[{"heading": s["heading"], "structural": s.get("structural", False),
+                                   "text": s["text"][:600]} for s in gost_sections],
+                        product_name=spec.get("name", "Изделие AI-GEL"),
+                        designation=designation.replace("ТЗ", "ПЗ"),
+                        doc_name="Пояснительная записка")
+        state["artifacts"].append({"label": "ПЗ по ГОСТ (pdf)", "kind": "document", "path": "summary.pdf",
                                    "mime": "application/pdf"})
-        session.emit("docs", "Документация готова: spec.docx, summary.pdf",
-                     {"files": ["spec.docx", "summary.pdf"]})
+        state["_gost_sections"] = gost_sections
+        session.emit("docs", "Документация ЕСКД готова: spec.docx (ГОСТ 2.104/2.105), summary.pdf",
+                     {"files": ["spec.docx", "summary.pdf"], "designation": designation})
     except Exception as e:
         session.emit("docs", f"Документы не созданы: {e}", level="warn")
     # memory persistence
@@ -630,6 +656,23 @@ def _finalize(session: Session, state: dict) -> None:
                 mem.log_decision(state["project_id"], problem=brief[:200],
                                  decision=f"iteration {h['iteration']} accepted: job {h['job_id']}",
                                  evidence=h, outcome="built", job_id=h["job_id"])
+            # auto-ingest the session spec for future semantic search: versions
+            # (spec_rev) make successive revisions distinguishable in retrieval
+            try:
+                from ai_gel.memory.ingest import ingest_document
+                # ГОСТ-структура спецификации информативнее для семантического поиска
+                spec_src = state.get("_gost_sections") or sections
+                spec_text = "\n\n".join(f"{s['heading']}\n{s['text']}" for s in spec_src)
+                ing = ingest_document(
+                    mem, state["project_id"],
+                    f"Спецификация сессии {session.id} rev{spec.get('revision', 0)}",
+                    spec_text, doc_type="session_spec",
+                    extra_props={"spec_rev": int(spec.get("revision", 0)),
+                                 "session_id": session.id, "job_id": jid,
+                                 "agent_ingest": True})
+                mem.link(root, ing["document_node"], "documents")
+            except Exception as e:
+                session.emit("memory", f"Авто-ингест спецификации пропущен: {e}", level="warn")
             session.emit("memory", f"Память обновлена: {len(state['artifacts']) + 1} узлов, {len(hist)} решений",
                          {"project_id": state["project_id"], "root_node": root})
         except Exception as e:

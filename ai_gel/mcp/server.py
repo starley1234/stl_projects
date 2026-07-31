@@ -376,3 +376,127 @@ def make_bom(items: list[dict]) -> dict:
 
 if __name__ == '__main__':
     mcp.run(transport='stdio')
+
+
+@mcp.tool()
+def ontology_vote(node_id: str, value: int, voter: str = "mcp-client", note: str | None = None) -> dict:
+    """Vote +1/-1 for an ontology node (one vote per voter; re-voting replaces it)."""
+    from ai_gel.ontology.store import OntologyStore
+    return OntologyStore().vote(node_id, voter, value, note)
+
+
+@mcp.tool()
+def ontology_history(node_id: str, limit: int = 20) -> list[dict]:
+    """Linear version history of an ontology node (newest first)."""
+    from ai_gel.ontology.store import OntologyStore
+    return OntologyStore().history(node_id, limit)
+
+
+@mcp.tool()
+def ontology_rollback(node_id: str, version: int, note: str | None = None) -> dict:
+    """Re-publish an old version as the new latest one (history is never rewritten)."""
+    from ai_gel.ontology.store import OntologyStore
+    nid = OntologyStore().rollback(node_id, version, changed_by="mcp-client", note=note)
+    row = OntologyStore().get(nid)
+    return {"id": nid, "version": int(row["version"]), "rolled_back_to": version}
+
+
+@mcp.tool()
+def sim_run_thermal(domain_mm: list[float], sources: list[dict] | None = None,
+                    fixed: list[dict] | None = None, material: str = "aluminum",
+                    boundary: dict | None = None, grid: list[int] | None = None,
+                    k_w_mk: float | None = None, probes: list[dict] | None = None) -> dict:
+    """2D steady heat conduction (per unit depth): sources/fixed regions → T field,
+    energy balance; verified vs exact 1D solutions."""
+    import uuid
+    from ai_gel.cae.sim_schemas_ext import ThermalRequest
+    from ai_gel.cae.thermal import solve_thermal
+    d = ROOT / ("sim_" + uuid.uuid4().hex[:12]); d.mkdir(parents=True)
+    return solve_thermal(ThermalRequest(domain_mm=domain_mm, sources=sources or [],
+                                        fixed=fixed or [], material=material, k_w_mk=k_w_mk,
+                                        boundary=boundary or {}, grid=grid or [81, 81],
+                                        probes=probes or []), d)
+
+
+@mcp.tool()
+def sim_run_coil(turns: int, radius_mm: float, length_mm: float, wire_diameter_mm: float,
+                 current_a: float = 1.0) -> dict:
+    """Round coil: filament (Grover self + Maxwell mutual) vs Wheeler formula, B at
+    centre; cross-method agreement reported honestly."""
+    import uuid
+    from ai_gel.cae.sim_schemas_ext import CoilRequest
+    from ai_gel.cae.inductance import solve_coil
+    d = ROOT / ("sim_" + uuid.uuid4().hex[:12]); d.mkdir(parents=True)
+    return solve_coil(CoilRequest(turns=turns, radius_mm=radius_mm, length_mm=length_mm,
+                                  wire_diameter_mm=wire_diameter_mm, current_a=current_a), d)
+
+
+@mcp.tool()
+def sim_run_coax(a_mm: float, b_mm: float, eps_r: float = 1.0, mu_r: float = 1.0) -> dict:
+    """Coaxial line: exact L'/C' and Z0; with gmsh+getdp runs an independent FEM check."""
+    import uuid
+    from ai_gel.cae.sim_schemas_ext import CoaxRequest
+    from ai_gel.cae.getdp import solve_coax
+    d = ROOT / ("sim_" + uuid.uuid4().hex[:12]); d.mkdir(parents=True)
+    return solve_coax(CoaxRequest(a_mm=a_mm, b_mm=b_mm, eps_r=eps_r, mu_r=mu_r), d)
+
+
+@mcp.tool()
+def sim_run_flow3d(case: str = "duct3d", stl_path: str | None = None,
+                   height_mm: float = 2.0, width_mm: float = 6.0, length_mm: float = 40.0,
+                   mean_velocity_m_s: float = 0.05, fluid: str = "water",
+                   domain_scale: float = 6.0, reference_cd: float | None = None) -> dict:
+    """3D flow: duct3d (OpenFOAM FV vs exact rectangular-duct series) or stl_external
+    (blockMesh+snappyHexMesh+simpleFoam, Cd from built-in field integration)."""
+    import uuid
+    from ai_gel.cae.sim_schemas_ext import Flow3DRequest
+    from ai_gel.cae.openfoam3d import solve_flow3d
+    d = ROOT / ("sim_" + uuid.uuid4().hex[:12]); d.mkdir(parents=True)
+    return solve_flow3d(Flow3DRequest(case=case, stl_path=stl_path, height_mm=height_mm,
+                                      width_mm=width_mm, length_mm=length_mm,
+                                      mean_velocity_m_s=mean_velocity_m_s, fluid=fluid,
+                                      domain_scale=domain_scale, reference_cd=reference_cd), d)
+
+
+@mcp.tool()
+def ontology_batch(node_id: str, rows: list[dict], name_template: str = "{name}_{i}") -> dict:
+    """Batch STL export: parameter table → build series → zip + manifest (honest per-row status)."""
+    from ai_gel.ontology.batch import batch_instantiate
+    return batch_instantiate(node_id, rows, name_template)
+
+
+@mcp.tool()
+def documents_gost_templates() -> dict:
+    """Russian GOST (ESKD) document templates: names, codes, section structure."""
+    from ai_gel.tools.gost_docs import GOST_TEMPLATES
+    return {k: {"title": t.title, "doc_code": t.doc_code, "note": t.note,
+                "sections": [h for h, _, _ in t.sections]}
+            for k, t in GOST_TEMPLATES.items()}
+
+
+@mcp.tool()
+def documents_create_gost(filename: str, template: str = "specification",
+                          fmt: str = "docx", product_name: str | None = None,
+                          designation: str | None = None, org: str | None = None) -> dict:
+    """Create a GOST 2.104/2.105 document (spec/explanatory note/test or calculation
+    report) as docx or pdf with the ESKD title block (основная надпись)."""
+    import re, uuid
+    from ai_gel.tools.gost_docs import (GOST_TEMPLATES, template_sections,
+                                        create_gost_docx, create_gost_pdf)
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", filename or ""):
+        raise ValueError("filename: latin/digits/._- only, up to 80 chars")
+    if template not in GOST_TEMPLATES:
+        raise ValueError(f"unknown template '{template}'; available: {sorted(GOST_TEMPLATES)}")
+    if fmt not in ("docx", "pdf"):
+        raise ValueError("fmt must be 'docx' or 'pdf'")
+    tpl = GOST_TEMPLATES[template]
+    _, sections = template_sections(template)
+    ddir = ROOT / ("doc_" + filename); ddir.mkdir(parents=True, exist_ok=True)
+    common = dict(title=tpl.title, sections=sections,
+                  product_name=product_name or tpl.title,
+                  designation=designation or f"AGEL-{uuid.uuid4().hex[:6].upper()}-{tpl.doc_code}",
+                  org=org or "AI-GEL — генеративная инженерная лаборатория")
+    p = ddir / f"{filename}.{fmt}"
+    (create_gost_pdf if fmt == "pdf" else create_gost_docx)(p, **common)
+    return {"path": str(p), "file": f"{ddir.name}/{p.name}",
+            "template": template, "title": tpl.title}

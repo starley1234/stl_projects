@@ -61,14 +61,21 @@ class EngineeringMemory:
         return i
     def link(self,source_id,target_id,relation,properties=None):
         with self._db() as c:c.execute('INSERT INTO engineering_edges(id,source_id,target_id,relation,properties) VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING',(str(uuid.uuid4()),source_id,target_id,relation,json.dumps(properties or {})))
-    def retrieve(self,query,limit=8,hop_depth=2,project_id=None):
+    def retrieve(self,query,limit=8,hop_depth=2,project_id=None,rerank:bool|None=None):
         vec=self._vec(self.embedding(query))
         # Ranking: 75% cosine similarity + 25% Postgres full-text rank ('simple'
         # config — language-neutral token matching for RU/EN). Graph expansion
         # walks edges in BOTH directions: a supplier/material linked INTO a part
         # is as relevant as parts the part points to.
+        # Stage 2 (optional, config rag.rerank): an over-fetch of candidates is
+        # deterministically re-scored in python (memory/rerank.py) using
+        # coverage/graph/recency features — inspectable, no extra model.
+        from ai_gel import config as _cfg
+        rcfg=_cfg.rag()
+        do_rerank = rcfg.get('rerank',True) if rerank is None else bool(rerank)
+        cand_limit = limit*max(1,int(rcfg.get('candidate_multiplier',3))) if do_rerank else limit
         with self._db() as c:
-            rows=c.execute('''WITH RECURSIVE semantic AS (SELECT n.id,n.node_type,n.name,n.description,n.properties,n.project_id,
+            rows=c.execute('''WITH RECURSIVE semantic AS (SELECT n.id,n.node_type,n.name,n.description,n.properties,n.project_id,n.created_at,
             1-(n.embedding <=> %s::vector) AS vsm,
             COALESCE(ts_rank(to_tsvector('simple',n.name||' '||n.description),plainto_tsquery('simple',%s)),0) AS kw
             FROM engineering_nodes n WHERE (%s::uuid IS NULL OR n.project_id=%s::uuid)),
@@ -77,8 +84,14 @@ class EngineeringMemory:
             graph AS (SELECT r.id root_id,x.b node_id,1 depth FROM ranked r JOIN adj x ON x.a=r.id
                       UNION ALL SELECT g.root_id,x.b,g.depth+1 FROM graph g JOIN adj x ON x.a=g.node_id WHERE g.depth<%s),
             related AS (SELECT g.root_id,json_agg(DISTINCT jsonb_build_object('id',n2.id,'name',n2.name,'type',n2.node_type,'depth',g.depth)) items FROM graph g JOIN engineering_nodes n2 ON n2.id=g.node_id GROUP BY g.root_id)
-            SELECT r.id,r.node_type,r.name,r.description,r.properties,r.project_id,r.score similarity,r.vsm vector_similarity,r.kw keyword_score,p.name AS project_name,COALESCE(rel.items,'[]') AS related
-            FROM ranked r LEFT JOIN projects p ON p.id=r.project_id LEFT JOIN related rel ON rel.root_id=r.id ORDER BY similarity DESC''',(vec,query,project_id,project_id,limit,hop_depth)).fetchall()
+            SELECT r.id,r.node_type,r.name,r.description,r.properties,r.project_id,r.created_at,r.score similarity,r.vsm vector_similarity,r.kw keyword_score,p.name AS project_name,COALESCE(rel.items,'[]') AS related
+            FROM ranked r LEFT JOIN projects p ON p.id=r.project_id LEFT JOIN related rel ON rel.root_id=r.id ORDER BY similarity DESC''',(vec,query,project_id,project_id,cand_limit,hop_depth)).fetchall()
+        if do_rerank:
+            from ai_gel.memory.rerank import rerank as _rr
+            rows,meta=_rr(query,rows,limit,rcfg.get('rerank_weights'))
+        else:
+            meta={'stage1_formula':'0.75*cosine + 0.25*fulltext','rerank':'disabled','candidates':len(rows)}
+        for r in rows:r['rerank_meta']=meta
         return rows
     def log_decision(self,project_id:str,problem:str,decision:str,evidence:dict|None=None,change_set:dict|None=None,outcome:str|None=None,job_id:str|None=None)->str:
         i=str(uuid.uuid4())

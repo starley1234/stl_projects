@@ -41,8 +41,21 @@ def instantiate(node_id: str, overrides: dict | None = None, project_id: str | N
         req_params = params
     req = EngineeringJobRequest(name=job_name, engine=node.engine, source=source,
                                 parameters=req_params, render_views=render_views)
-    result = EngineeringEngine().execute(req)
-    out = {"job": result.model_dump(), "node": node_card(row), "parameters": params}
+    try:
+        result = EngineeringEngine().execute(req)
+        ok = result.state.value == "succeeded"
+    except Exception:
+        try:
+            store.record_use(node_id, ok=False)   # неуспешный запуск шаблона тоже статистика
+        except Exception:
+            pass
+        raise
+    try:
+        store.record_use(node_id, ok=ok)           # успех/провал реальной сборки → success_rate
+    except Exception:
+        pass
+    out = {"job": result.model_dump(), "node": node_card(store.get(node_id) or row),
+           "parameters": params}
     # Lineage into engineering memory: the instance traceably descends from the node.
     if project_id and result.state.value == "succeeded" and os.getenv("AI_GEL_DATABASE_URL"):
         try:

@@ -126,4 +126,10 @@ def node_card(row: dict) -> dict:
         "tags": payload.get("tags", []),
         "status": row.get("status", "draft"),
         "validation": row.get("validation") or {},
+        # community trust: version counter, vote score and measured build stats
+        "version": int(row.get("version") or 1),
+        "score": int(row.get("score") or 0),
+        "uses": int(row.get("uses") or 0),
+        "success_rate": (round(int(row.get("builds_ok") or 0) / int(row["uses"]), 3)
+                         if int(row.get("uses") or 0) else None),
     }

@@ -44,3 +44,31 @@ CREATE TABLE IF NOT EXISTS ontology_nodes (
   UNIQUE(name, category));
 CREATE INDEX IF NOT EXISTS ontology_nodes_embedding_idx ON ontology_nodes USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS ontology_nodes_category_idx ON ontology_nodes(category, name);
+-- Ontology versioning & community trust (idempotent upgrades).
+ALTER TABLE ontology_nodes ADD COLUMN IF NOT EXISTS version integer NOT NULL DEFAULT 1;
+ALTER TABLE ontology_nodes ADD COLUMN IF NOT EXISTS score integer NOT NULL DEFAULT 0;
+ALTER TABLE ontology_nodes ADD COLUMN IF NOT EXISTS uses integer NOT NULL DEFAULT 0;
+ALTER TABLE ontology_nodes ADD COLUMN IF NOT EXISTS builds_ok integer NOT NULL DEFAULT 0;
+ALTER TABLE ontology_nodes ADD COLUMN IF NOT EXISTS builds_fail integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS ontology_versions (
+  id uuid PRIMARY KEY,
+  node_id uuid NOT NULL REFERENCES ontology_nodes(id) ON DELETE CASCADE,
+  version integer NOT NULL,
+  payload jsonb NOT NULL,
+  description text NOT NULL,
+  change_kind text NOT NULL DEFAULT 'update',
+  changed_by text,
+  note text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(node_id, version));
+CREATE INDEX IF NOT EXISTS ontology_versions_node_idx ON ontology_versions(node_id, version DESC);
+CREATE TABLE IF NOT EXISTS ontology_votes (
+  id uuid PRIMARY KEY,
+  node_id uuid NOT NULL REFERENCES ontology_nodes(id) ON DELETE CASCADE,
+  voter text NOT NULL,
+  value integer NOT NULL CHECK (value IN (-1, 1)),
+  note text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(node_id, voter));
+CREATE INDEX IF NOT EXISTS ontology_votes_node_idx ON ontology_votes(node_id);

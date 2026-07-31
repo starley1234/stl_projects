@@ -66,39 +66,66 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 .imgmodal{position:fixed;inset:0;background:rgba(0,0,0,.82);display:flex;align-items:center;justify-content:center;z-index:50;cursor:zoom-out}
 .imgmodal img{max-width:92vw;max-height:90vh;border-radius:8px}
 .kbd{font-family:ui-monospace,monospace;background:var(--panel2);padding:1px 6px;border-radius:5px;border:1px solid var(--line)}
+.chip_link{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:99px;padding:3px 12px;margin:3px 4px 0 0;font-size:12px;cursor:pointer;color:var(--text)}
+.chip_link:hover{border-color:var(--acc);color:var(--acc)}
+.step-label{display:inline-block;background:var(--acc);color:#04211c;border-radius:6px;padding:1px 8px;font-size:11.5px;font-weight:800;margin-right:8px}
+.gost-card{border:1px solid var(--line);border-radius:10px;padding:12px;cursor:pointer;background:var(--panel2)}
+.gost-card:hover{border-color:var(--acc2)}
+.gost-card.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.gost-card .ct{font-weight:700}.gost-card .cd{font-size:12px;color:var(--muted);margin-top:4px}
+.help-fab{position:fixed;right:22px;bottom:86px;border-radius:50%;width:52px;height:52px;font-size:22px;font-weight:800;box-shadow:0 8px 28px rgba(0,0,0,.5);z-index:30;background:white;color:#0b1120;border:3px solid var(--acc)}
+.hero{background:linear-gradient(135deg,#0f2b2a,#12233f);border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin-bottom:16px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.hero .big{font-size:16px;font-weight:700}.hero .sub{color:var(--muted);font-size:13px}
 @media (max-width:1000px){.grid2{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <header>
-  <div class="logo">AI-GEL <span>Engineering Lab</span></div>
+  <div class="logo">AI-GEL <span>· инженерная лаборатория</span></div>
   <span><i class="dot" id="apiDot"></i><span id="apiStatus" class="muted">подключение…</span></span>
-  <span class="badge" id="embChip" title="клик — живой probe embedding-подключения RAG" style="cursor:pointer">embed…</span>
+  <span class="badge" id="llmChip" title="активная языковая модель (выбор в выпадающем списке справа)">LLM: …</span>
+  <span class="badge" id="embChip" title="семантический поиск по памяти; клик — проверка соединения" style="cursor:pointer">поиск…</span>
   <div class="spacer"></div>
   <select id="providerSelect" class="header-field" title="LLM/VLM провайдер"><option value="">provider…</option></select>
   <input id="modelInput" class="header-field" placeholder="модель (опционально)">
   <button class="ghost" id="tokenBtn" title="Bearer token для production-режима">🔑 token</button>
 </header>
 <nav>
-  <button class="active" data-tab="agent">🤖 Агент</button>
-  <button data-tab="cad">🧊 Быстрый CAD</button>
-  <button data-tab="onto">🧬 Онтология</button>
-  <button data-tab="sim">🌊 Симуляции</button>
-  <button data-tab="rag">🧠 Память / RAG</button>
+  <button class="active" data-tab="agent" title="Опишите деталь словами — агент спроектирует и соберёт">🤖 Проектировщик</button>
+  <button data-tab="cad" title="Быстрая сборка из готового OpenSCAD-кода">🧊 CAD</button>
+  <button data-tab="onto" title="Библиотека типовых деталей: многократно используемые параметрические узлы">🧬 Библиотека деталей</button>
+  <button data-tab="sim" title="Потоки, поля, тепло, катушки — с проверкой расчётов против аналитики">🌊 Расчёты</button>
+  <button data-tab="docs" title="ТЗ, пояснительные записки, отчёты по ГОСТ 2.104/2.105">📄 Документы</button>
+  <button data-tab="rag" title="Инженерная память: семантический поиск по проектам и решениям">🧠 Память</button>
 </nav>
 <main>
   <!-- ============================ AGENT ============================ -->
   <section id="tab-agent">
+    <div class="hero">
+      <div style="font-size:26px">👋</div>
+      <div style="flex:1;min-width:260px">
+        <div class="big">Опишите деталь словами — дальше сделает агент</div>
+        <div class="sub">Агент уточнит ТЗ вопросами, спроектирует, соберёт 3D-модель (STL + рендеры + проверка герметичности),
+        посчитает оценки и оформит документы по ГОСТ — всё это видно в ленте событий и занимает от пары минут.</div>
+      </div>
+      <button class="ghost" id="startExampleBtn">▶ запустить пример</button>
+    </div>
     <div class="grid2">
       <div class="card">
-        <h3>📋 Новое инженерное задание</h3>
-        <textarea id="briefInput" rows="4" placeholder="Опишите задачу: что за изделие, нагрузки, материал, условия. Например: кронштейн датчика на стену, нагрузка 80 Н, PETG, FDM-печать"></textarea>
+        <h3><span class="step-label">ШАГ 1</span> Задание — обычным языком</h3>
+        <textarea id="briefInput" rows="4" placeholder="Например: кронштейн датчика на стену, нагрузка 80 Н, расстояния 60 мм, пластик PETG, печать на FDM-3D-принтере"></textarea>
+        <div class="small muted" style="margin-top:6px">Готовые примеры — кликните, чтобы подставить:
+          <span class="chip_link" data-example="Кронштейн датчика температуры на стену: нагрузка 80 Н, ширина 60 мм, материал PETG, FDM-печать, крепление двумя болтами М4.">🧱 кронштейн датчика</span>
+          <span class="chip_link" data-example="Корпус энкодера: герметичный цилиндрический корпус Ø80×40 мм, крышка на 4 винтах М3, материал ABS, внутри плата 50×50 мм, юстировочные отверстия.">⚙️ корпус энкодера</span>
+          <span class="chip_link" data-example="Настольная катушка индуктивности 100 мкГн на каркасе Ø40 мм: намотка проводом 0.5 мм, крепление на плату, рабочая частота до 1 МГц.">🧲 катушка на каркасе</span>
+        </div>
         <div class="row" style="margin-top:8px">
-          <button class="ghost" id="analyzeBtn">Анализ ТЗ</button>
-          <span id="readyBadge" class="badge">готовность ?</span>
+          <button class="ghost" id="analyzeBtn" title="Быстрая оценка: чего не хватает в описании, что спросит агент">🔍 Оценить готовность ТЗ</button>
+          <span id="readyBadge" class="badge" title="процент заполненности по чек-листу ТЗ">готовность ?</span>
         </div>
         <div class="progress"><i id="readyBar" style="width:0"></i></div>
         <div id="questions"></div>
+        <div class="small muted" style="margin-top:10px"><span class="step-label" style="background:var(--panel2);color:var(--muted);border:1px solid var(--line)">ШАГ 2 · необязательно</span> Что уже известно точно — остальное агент спросит или возьмёт разумные дефолты:</div>
         <div class="fields">
           <div><label>Материал</label><select id="f_material"><option value="">—</option><option value="pla">PLA</option><option value="petg">PETG</option><option value="abs">ABS</option><option value="metal">Металл</option></select></div>
           <div><label>Нагрузка, Н</label><input id="f_load_n" type="number" placeholder="60"></div>
@@ -111,8 +138,8 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
           <div><label>Лимит, ч ≤</label><input id="f_hours" type="number" value="2" min="0.1" max="48" step="0.5"></div>
         </div>
         <div class="row">
-          <button id="startAgentBtn">▶ Запустить агента</button>
-          <span class="muted small">агент: LLM+инструменты или эвристика, шаги и промежуточные результаты — в ленте</span>
+          <button id="startAgentBtn" style="font-size:15px;padding:10px 22px">🚀 Запустить проектирование</button>
+          <span class="muted small">работает от пары минут; прогресс и промежуточные модели — во вкладке «Сессии» ниже; можно остановить в любой момент</span>
         </div>
       </div>
       <div class="card">
@@ -229,6 +256,14 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
           </div>
           <div id="ontAdviseResult" class="small muted" style="margin-top:8px"></div>
         </div>
+        <div class="card">
+          <h3>📦 Серия STL по таблице параметров</h3>
+          <div class="small muted" style="margin-bottom:6px">Каждая строка — реальная сборка через движок; статусы честные (неуспешные — с ошибкой). Итог: STL-файлы + manifest.json + zip.</div>
+          <input id="ontBatchNode" placeholder="id узла (из списка слева, #первые 8+ символов)" style="width:100%;margin-bottom:6px">
+          <textarea id="ontBatchRows" rows="4" style="font-family:ui-monospace,monospace" placeholder='[{"d":20},{"d":30},{"d":40}]'></textarea>
+          <div class="row" style="margin-top:8px"><button id="ontBatchBtn">Построить серию</button></div>
+          <div id="ontBatchResult" class="small muted" style="margin-top:8px"></div>
+        </div>
       </div>
     </div>
   </section>
@@ -276,13 +311,117 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
         <div id="emResult" style="margin-top:10px"></div>
       </div>
     </div>
+    <div class="grid2" style="margin-top:16px">
+      <div class="card">
+        <h3>🌡 Тепло 2D: нагрев пластины (проверено аналитикой)</h3>
+        <div class="fields">
+          <div><label>Домен X, мм</label><input id="thLx" type="number" value="60"></div>
+          <div><label>Домен Y, мм</label><input id="thLy" type="number" value="40"></div>
+          <div><label>Материал</label><select id="thMat"><option value="aluminum">Алюминий</option><option value="copper">Медь</option><option value="steel_carbon">Сталь</option><option value="abs">ABS</option><option value="pla">PLA</option></select></div>
+          <div><label>h границы, Вт/м²К</label><input id="thH" type="number" value="15"></div>
+          <div><label>T окруж., °C</label><input id="thTa" type="number" value="25"></div>
+          <div><label>Сетка</label><select id="thGrid"><option value="61x61">61×61</option><option value="101x101" selected>101×101</option></select></div>
+        </div>
+        <label class="small muted">Источники JSON [{shape:rect|disk, x0,y0,x1,y1|r, power_w}] (Вт/м глубины)</label>
+        <textarea id="thSrc" rows="2" style="font-family:ui-monospace,monospace">[{"shape":"disk","x0":30,"y0":20,"r":6,"power_w":3}]</textarea>
+        <label class="small muted">Фикс-T зоны JSON [{shape,x0,y0,x1,y1|r, t_c}] — необязательно</label>
+        <textarea id="thFix" rows="1" style="font-family:ui-monospace,monospace">[]</textarea>
+        <div class="row" style="margin-top:8px"><button id="thRunBtn">Рассчитать тепло</button></div>
+        <div id="thResult" style="margin-top:10px"></div>
+      </div>
+      <div class="card">
+        <h3>🧲 Катушка: индуктивность (филамент vs Уилер)</h3>
+        <div class="fields">
+          <div><label>Витков N</label><input id="coN" type="number" value="60"></div>
+          <div><label>Радиус, мм</label><input id="coR" type="number" value="20"></div>
+          <div><label>Длина, мм</label><input id="coL" type="number" value="30"></div>
+          <div><label>Провод Ø, мм</label><input id="coD" type="number" value="0.5" step="0.1"></div>
+          <div><label>Ток, А</label><input id="coI" type="number" value="1" step="0.1"></div>
+        </div>
+        <div class="row"><button id="coRunBtn">Рассчитать катушку</button></div>
+        <div id="coResult" style="margin-top:10px"></div>
+        <h3 style="margin-top:18px">🔌 Коаксиал: L′, C′, Z0 (+FEM-проверка getdp)</h3>
+        <div class="fields">
+          <div><label>a (жила), мм</label><input id="cxA" type="number" value="1" step="0.1"></div>
+          <div><label>b (экран), мм</label><input id="cxB" type="number" value="3.5" step="0.1"></div>
+          <div><label>εr</label><input id="cxEr" type="number" value="2.3" step="0.1"></div>
+          <div><label>μr</label><input id="cxMr" type="number" value="1" step="0.1"></div>
+        </div>
+        <div class="row"><button id="cxRunBtn">Рассчитать коаксиал</button></div>
+        <div id="cxResult" style="margin-top:10px"></div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h3>🌪 3D-поток: обдув детали из CAD-пайплайна (OpenFOAM snappy+simpleFoam)</h3>
+      <div class="fields">
+        <div><label>STL (из data/jobs)</label><input id="f3Stl" value="sphere_ref.stl" style="min-width:180px"></div>
+        <div><label>Скорость, м/с</label><input id="f3V" type="number" value="0.005" step="0.001"></div>
+        <div><label>Жидкость</label><select id="f3Fluid"><option value="water">Вода</option><option value="air">Воздух</option><option value="oil_iso32">Масло ISO32</option></select></div>
+        <div><label>Эталон Cd</label><input id="f3Cd" type="number" value="2.61" step="0.01" placeholder="для честного сравнения"></div>
+        <div><label>Масштаб домена</label><input id="f3Dom" type="number" value="6" step="1"></div>
+      </div>
+      <div class="row"><button id="f3RunBtn">Запустить 3D-обдув (минуты)</button></div>
+      <div id="f3Result" style="margin-top:10px"></div>
+      <div class="small muted" style="margin-top:6px">Cd — собственная интеграция по полям (forceCoeffs FO сломан на Debian-сборке OF, issue #2481); канал duct3d проверяется точным рядом Пуазейля для прямоугольного сечения.</div>
+    </div>
     <div class="card">
       <h3>🗺 Доступные кейсы (для LLM/клиента: GET /v1/sim/cases)</h3>
       <div id="simCases" class="small muted">—</div>
     </div>
   </section>
+  <!-- ============================ GOST DOCS ============================ -->
+  <section class="hidden" id="tab-docs">
+    <div class="hero">
+      <div style="font-size:26px">📄</div>
+      <div style="flex:1;min-width:260px">
+        <div class="big">Документы по ЕСКД — за один клик</div>
+        <div class="sub">Оформление по ГОСТ 2.105-2019 (поля, шрифт, интервалы) с основной надписью по ГОСТ 2.104-2019 (рамка + штамп
+        «Разработ./Пров./Н.контр.», обозначение, «Лист / Листов»). Выберите шаблон — получите Word/PDF, готовый заполнять.</div>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h3>1 · Выберите шаблон</h3>
+        <div id="gostTemplates" style="display:grid;gap:10px">загрузка…</div>
+      </div>
+      <div class="card">
+        <h3>2 · Реквизиты штампа (необязательно — подставятся разумные)</h3>
+        <div class="fields" style="grid-template-columns:1fr">
+          <div><label>Наименование изделия</label><input id="gostProduct" placeholder="напр. Кронштейн датчика КД-1" style="width:100%"></div>
+          <div><label>Обозначение документа</label><input id="gostDesignation" placeholder="напр. AGEL-1234-ТЗ (пусто → сгенерируется)" style="width:100%"></div>
+          <div><label>Организация</label><input id="gostOrg" placeholder="AI-GEL — генеративная инженерная лаборатория" style="width:100%"></div>
+          <div><label>Имя файла (латиницей, без расширения)</label><input id="gostFilename" value="document" style="width:100%"></div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button id="gostDocxBtn">⬇ Скачать Word (.docx)</button>
+          <button class="ghost" id="gostPdfBtn">⬇ Скачать PDF</button>
+        </div>
+        <div id="gostResult" class="small muted" style="margin-top:10px"></div>
+        <div class="small muted" style="margin-top:14px;border-top:1px solid var(--line);padding-top:10px">
+          Документы сессии агента (ТЗ + пояснительная записка) теперь тоже собираются по ЕСКД автоматически —
+          смотрите артефакты завершённой сессии во вкладке «Проектировщик».
+        </div>
+      </div>
+    </div>
+  </section>
 </main>
 <button class="fab" id="chatFab">💬 Ассистент</button>
+<button class="help-fab" id="helpBtn" title="Как пользоваться лабораторией">?</button>
+<dialog id="helpDlg">
+  <h3 style="margin-top:0">🎓 Как пользоваться AI-GEL</h3>
+  <ol style="padding-left:20px;line-height:1.9">
+    <li><b>Проектировщик</b> — главный рабочий режим. Опишите деталь словами (или нажмите «запустить пример»), при необходимости ответьте на пару уточняющих вопросов — агент спроектирует, построит STL, сделает рендеры и соберёт документы по ГОСТ.</li>
+    <li><b>Библиотека деталей</b> — готовые параметрические узлы (втулки, фланцы…): введите свои размеры, постройте STL. Можно поручить сильной модели пополнить библиотеку («куратор»), голосовать за узлы и строить серии по таблице параметров.</li>
+    <li><b>Расчёты</b> — поток в канале, 3D-обдув детали, электро- и магнитостатика, нагрев пластины с тепловой картой, катушка индуктивности, коаксиал. Ключевые результаты проверяются против аналитических решений — погрешность пишется прямо в выдаче.</li>
+    <li><b>Документы</b> — шаблоны ЕСКД (ТЗ, пояснительная записка, отчёты) в Word и PDF с настоящей основной надписью (ГОСТ 2.104/2.105).</li>
+    <li><b>Память</b> — семантический поиск по проектам, решениям и загруженным документам.</li>
+  </ol>
+  <div class="small muted" style="margin:10px 0">
+    Статусы в шапке: зелёный кружок = API живо · «LLM» = активная модель · «поиск» = бэкенд семантического поиска
+    (fallback = ограниченный поиск — настройте embedding по <i>docs/ru/CONFIG.md</i>).
+  </div>
+  <div class="row"><button onclick="this.closest('dialog').close()">Понятно, поехали 🚀</button></div>
+</dialog>
 <dialog id="chatDialog">
   <h3 style="margin-top:0">Инженерный ассистент (RAG + LLM)</h3>
   <textarea id="chatInput" rows="4" placeholder="Вопрос или ТЗ для RAG-консультации"></textarea>
@@ -333,7 +472,8 @@ async function init(){
     if(!state.providers.length){sel.innerHTML='<option value="">LLM не настроен (эвристика)</option>'}
     else{sel.innerHTML='<option value="">provider по умолчанию</option>'+state.providers.map(p=>`<option value="${p.id}">${esc(p.name)}${p.is_default?' ★':''}</option>`).join('')}
     sel.value=getLS('aigel_provider'); $('modelInput').value=getLS('aigel_model');
-  }catch(e){$('providerSelect').innerHTML='<option value="">provider недоступен</option>'}
+    updateLLMChip();
+  }catch(e){$('providerSelect').innerHTML='<option value="">provider недоступен</option>'; updateLLMChip(true)}
   refreshSessions(); refreshJobs();
 }
 function updEmbChip(e){
@@ -343,7 +483,16 @@ function updEmbChip(e){
   $('embChip').title=(e.detail||'')+(e.error?('\n'+e.error):'')+'\nклик — живой probe';
 }
 $('embChip').onclick=async()=>{$('embChip').textContent='embed: probe…';try{const x=await api('/v1/memory/embeddings/test',{method:'POST'});updEmbChip(x)}catch(e){updEmbChip(e.detail&&!e.message?{backend:'failed',detail:e.detail,error:e.error||''}:{backend:'failed',detail:e.message})}};
-const saveAI=()=>{putLS('aigel_provider',$('providerSelect').value);putLS('aigel_model',$('modelInput').value)};
+function updateLLMChip(err){
+  const c=$('llmChip');
+  if(err){c.textContent='LLM: —'; c.className='badge err'; c.title='список провайдеров недоступен'; return}
+  const def=(state.providers||[]).find(p=>p.is_default)||(state.providers||[])[0];
+  const selOpt=$('providerSelect').value;
+  const cur=(state.providers||[]).find(p=>p.id===selOpt)||def;
+  if(cur){c.textContent='LLM: '+(cur.name||'—'); c.className='badge ok'; c.title='активная модель: '+cur.name+(cur.default_model?(' · '+cur.default_model):'')}
+  else{c.textContent='LLM: не настроена'; c.className='badge warn'; c.title='настройте config/ai_gel.yaml (docs/ru/CONFIG.md) — агент будет работать на эвристике'}
+}
+const saveAI=()=>{putLS('aigel_provider',$('providerSelect').value);putLS('aigel_model',$('modelInput').value); updateLLMChip();};
 $('providerSelect').addEventListener('change',saveAI);$('modelInput').addEventListener('change',saveAI);
 
 /* ---------------- ТЗ analysis ---------------- */
@@ -634,13 +783,21 @@ function ontNodeCard(n){
       <input data-on="${n.id}" data-op="${p.name}" value="${def==null?'':def}" ${p.options?`list="opts-${n.id}-${p.name}"`:''}>
       ${p.options?`<datalist id="opts-${n.id}-${p.name}">${p.options.map(o=>`<option value="${o}">`).join('')}</datalist>`:''}</div>`;
   }).join('');
+  const sr=n.success_rate==null?'—':(n.success_rate*100).toFixed(0)+'%';
   return `<div class="item" style="cursor:default">
     <div class="row"><b>${esc(n.name)}</b><span class="badge">${esc(n.category)}</span>
       <span class="badge ${n.status==='validated'?'ok':'warn'}">${esc(n.status||'draft')}</span>
+      <span class="badge">v${n.version||1}</span>
+      <span class="badge ${n.score>0?'ok':n.score<0?'warn':''}" title="голосование сообщества">★${n.score||0}</span>
+      <span class="badge" title="реальные сборки: успех/всего">⚙${n.uses||0} · ${sr}</span>
       <span class="small muted">#${String(n.id).slice(0,8)}</span></div>
     <div class="small muted" style="margin:6px 0">${esc(n.description||'')}</div>
     <div class="fields">${params}</div>
-    <div class="row"><button class="ghost small" data-build="${n.id}">▶ Построить STL</button><span class="small muted" data-out="${n.id}"></span></div>
+    <div class="row"><button class="ghost small" data-build="${n.id}">▶ Построить STL</button>
+      <button class="ghost small" data-vote="${n.id}|1" title="узел работает">👍</button>
+      <button class="ghost small" data-vote="${n.id}|-1" title="узел сломан/вводит в заблуждение">👎</button>
+      <button class="ghost small" data-hist="${n.id}" title="линейная история версий">📜</button>
+      <span class="small muted" data-out="${n.id}"></span></div>
   </div>`;
 }
 async function ontLoad(q){
@@ -663,6 +820,19 @@ async function ontLoad(q){
         const a=out.querySelector('[data-stl]'); if(a) a.onclick=e=>{e.preventDefault();loadStl(a.dataset.stl)};
       }catch(e){out.textContent=' ✖ '+e.message}
       b.disabled=false;
+    });
+    $('ontResults').querySelectorAll('[data-vote]').forEach(b=>b.onclick=async()=>{
+      const [nid,val]=b.dataset.vote.split('|'); const out=document.querySelector(`[data-out="${nid}"]`);
+      try{const r=await api(`/v1/ontology/nodes/${nid}/vote`,{method:'POST',headers:{'content-type':'application/json'},
+        body:JSON.stringify({value:+val,voter:'ui-user'})});
+        out.textContent=` ★${r.score} (+${r.votes_up}/−${r.votes_down}, ваш голос ${r.your_vote>0?'+1':'−1'})`;
+      }catch(e){out.textContent=' ✖ '+e.message}
+    });
+    $('ontResults').querySelectorAll('[data-hist]').forEach(b=>b.onclick=async()=>{
+      const nid=b.dataset.hist; const out=document.querySelector(`[data-out="${nid}"]`);
+      try{const r=await api(`/v1/ontology/nodes/${nid}/history`);
+        out.innerHTML=' '+r.items.map(h=>`<span class="kbd" title="${esc(h.note||h.change_kind)}">v${h.version} ${new Date(h.created_at).toLocaleDateString()} ${esc(h.changed_by||'')}</span>`).join(' ');
+      }catch(e){out.textContent=' ✖ '+e.message}
     });
   }catch(e){$('ontResults').innerHTML='<span class="small muted">ошибка: '+esc(e.message)+'</span>'}
 }
@@ -743,7 +913,139 @@ async function loadSimCases(){
   }catch(e){$('simCases').textContent='—'}
 }
 
-init(); setInterval(refreshSessions,7000); loadSimCases(); emModeToggle();
+/* ---------------- extended simulations (thermal/coil/coax/flow3d) ---------------- */
+function heatmapHtml(fp){
+  if(!fp||!fp.values) return '';
+  const id='hm'+Math.random().toString(36).slice(2,8);
+  setTimeout(()=>{
+    const c=document.getElementById(id); if(!c) return;
+    c.width=fp.nx; c.height=fp.ny;
+    const ctx=c.getContext('2d'), img=ctx.createImageData(fp.nx,fp.ny);
+    const stops=[[0,0,4],[87,16,110],[188,55,84],[249,142,8],[252,255,164]]; // inferno-ish
+    const span=(fp.max-fp.min)||1;
+    for(let i=0;i<fp.values.length;i++){
+      let t=(fp.values[i]-fp.min)/span; t=Math.max(0,Math.min(1,t));
+      const x=t*(stops.length-1), j=Math.min(stops.length-2,Math.floor(x)), f=x-j;
+      const r=stops[j][0]+(stops[j+1][0]-stops[j][0])*f;
+      const g=stops[j][1]+(stops[j+1][1]-stops[j][1])*f;
+      const b=stops[j][2]+(stops[j+1][2]-stops[j][2])*f;
+      img.data[i*4]=r; img.data[i*4+1]=g; img.data[i*4+2]=b; img.data[i*4+3]=255;
+    }
+    ctx.putImageData(img,0,0);
+  },0);
+  return `<div style="margin-top:8px"><canvas id="${id}" style="width:100%;image-rendering:pixelated;border:1px solid var(--line);border-radius:6px"></canvas>
+    <div class="small muted">${esc(fp.label)}: ${fp.min.toFixed(1)} … ${fp.max.toFixed(1)} ${esc(fp.unit)} · ${fp.nx}×${fp.ny}</div></div>`;
+}
+
+$('thRunBtn').onclick=async()=>{
+  $('thRunBtn').disabled=true; $('thResult').textContent='Считаю поле температур…';
+  try{
+    const g=$('thGrid').value.split('x').map(Number);
+    const body={domain_mm:[+$('thLx').value,+$('thLy').value],material:$('thMat').value,grid:g,
+      sources:JSON.parse($('thSrc').value||'[]'),fixed:JSON.parse($('thFix').value||'[]'),
+      boundary:{mode:'convection',h_w_m2k:+$('thH').value,t_ambient_c:+$('thTa').value}};
+    const x=await api('/v1/sim/thermal',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    $('thResult').innerHTML=metricRows(x.metrics)+heatmapHtml(x.metrics&&x.metrics.field_preview)+`<div class="small muted">${simLinks(x)}</div>`;
+  }catch(e){$('thResult').textContent='Ошибка: '+e.message}
+  $('thRunBtn').disabled=false;
+};
+
+$('coRunBtn').onclick=async()=>{
+  $('coRunBtn').disabled=true; $('coResult').textContent='Считаю индуктивность двумя методами…';
+  try{
+    const body={turns:+$('coN').value,radius_mm:+$('coR').value,length_mm:+$('coL').value,wire_diameter_mm:+$('coD').value,current_a:+$('coI').value};
+    const x=await api('/v1/sim/coil',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    $('coResult').innerHTML=metricRows(x.metrics);
+  }catch(e){$('coResult').textContent='Ошибка: '+e.message}
+  $('coRunBtn').disabled=false;
+};
+
+$('cxRunBtn').onclick=async()=>{
+  $('cxRunBtn').disabled=true; $('cxResult').textContent='Аналитика + FEM (если gmsh/getdp доступны)…';
+  try{
+    const body={a_mm:+$('cxA').value,b_mm:+$('cxB').value,eps_r:+$('cxEr').value,mu_r:+$('cxMr').value};
+    const x=await api('/v1/sim/coax',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    $('cxResult').innerHTML=metricRows(x.metrics);
+  }catch(e){$('cxResult').textContent='Ошибка: '+e.message}
+  $('cxRunBtn').disabled=false;
+};
+
+$('f3RunBtn').onclick=async()=>{
+  $('f3RunBtn').disabled=true; $('f3Result').textContent='blockMesh → snappyHexMesh → simpleFoam… несколько минут';
+  try{
+    const body={case:'stl_external',stl_path:$('f3Stl').value.trim(),mean_velocity_m_s:+$('f3V').value,
+      fluid:$('f3Fluid').value,domain_scale:+$('f3Dom').value};
+    if(+$('f3Cd').value>0) body.reference_cd=+$('f3Cd').value;
+    const x=await api('/v1/sim/flow3d',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    $('f3Result').innerHTML=metricRows(x.metrics)+`<div class="small muted">${simLinks(x)}</div>`;
+  }catch(e){$('f3Result').textContent='Ошибка: '+e.message}
+  $('f3RunBtn').disabled=false;
+};
+
+$('ontBatchBtn').onclick=async()=>{
+  $('ontBatchResult').textContent='Серия собирается — каждая строка реальный прогон движка…';
+  try{
+    const prefix=$('ontBatchNode').value.trim();
+    const list=await api('/v1/ontology/nodes?limit=500');
+    const hit=list.items.find(n=>String(n.id).startsWith(prefix));
+    if(!hit){$('ontBatchResult').textContent='узел не найден по префиксу: '+prefix; return}
+    const rows=JSON.parse($('ontBatchRows').value);
+    const x=await api(`/v1/ontology/nodes/${hit.id}/batch`,{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({rows})});
+    $('ontBatchResult').innerHTML=`готово: <b>${x.succeeded}/${x.rows}</b> успешно${x.failed?`, <span style="color:var(--warn)">${x.failed} неудачно</span>`:''} ·
+      <a style="color:var(--acc)" target="_blank" href="/v1/artifacts/${x.zip}">zip</a> ·
+      <a style="color:var(--acc)" target="_blank" href="/v1/artifacts/${x.manifest}">manifest</a><br>`+
+      (x.items||[]).map(e=>`<div class="small">${e.status==='succeeded'?'✔':'✖'} ${esc(e.name||'#'+e.index)} ${e.status==='failed'?'· '+esc(e.error||''):''}</div>`).join('');
+  }catch(e){$('ontBatchResult').textContent='Ошибка: '+e.message}
+};
+
+/* ---------------- UX: examples, help, docs tab ---------------- */
+document.querySelectorAll('.chip_link[data-example]').forEach(c=>c.onclick=()=>{
+  $('briefInput').value=c.dataset.example; $('analyzeBtn').click();
+});
+$('startExampleBtn').onclick=()=>{
+  $('briefInput').value=document.querySelector('.chip_link[data-example]').dataset.example;
+  $('startAgentBtn').click();
+};
+if($('helpBtn')&&$('helpDlg')){
+  $('helpBtn').onclick=()=>$('helpDlg').showModal();
+  if(!getLS('aigel_seen_help')){putLS('aigel_seen_help','1'); setTimeout(()=>{try{$('helpDlg').showModal()}catch(e){}},600)}
+}
+
+/* GOST docs tab */
+let gostState={templates:{}, sel:'specification'};
+async function loadGostTemplates(){
+  try{
+    const x=await api('/v1/tools/documents/gost/templates');
+    gostState.templates=x.templates||{};
+    const first=Object.keys(gostState.templates)[0]; if(first&&!gostState.templates[gostState.sel]) gostState.sel=first;
+    $('gostTemplates').innerHTML=Object.entries(gostState.templates).map(([k,t])=>
+      '<div class="gost-card '+(k===gostState.sel?'sel':'')+'" data-gost="'+k+'">'
+      +'<div class="ct">'+esc(t.title)+' <span class="kbd">'+esc(t.doc_code)+'</span></div>'
+      +'<div class="cd">'+esc(t.note)+'</div>'
+      +'<div class="cd" style="margin-top:4px">Разделы: '+t.sections.map(esc).join(' · ')+'</div></div>').join('')||'шаблоны не найдены';
+    $('gostTemplates').querySelectorAll('.gost-card').forEach(el=>el.onclick=()=>{
+      gostState.sel=el.dataset.gost;
+      $('gostTemplates').querySelectorAll('.gost-card').forEach(x=>x.classList.toggle('sel',x===el));
+    });
+  }catch(e){$('gostTemplates').textContent='не удалось загрузить шаблоны: '+e.message}
+}
+async function gostMake(fmt){
+  const body={filename:($('gostFilename').value.trim()||'document'), template:gostState.sel, fmt:fmt};
+  if($('gostProduct').value.trim()) body.product_name=$('gostProduct').value.trim();
+  if($('gostDesignation').value.trim()) body.designation=$('gostDesignation').value.trim();
+  if($('gostOrg').value.trim()) body.org=$('gostOrg').value.trim();
+  $('gostResult').textContent='собираю документ…';
+  try{
+    const x=await api('/v1/tools/documents/gost',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    $('gostResult').innerHTML='готово: <a style="color:var(--acc)" target="_blank" href="'+x.artifact+'">⬇ '+esc(x.file)+'</a>'
+      +'<div class="small muted" style="margin-top:4px">'+esc(x.title)+' · шаблон '+esc(x.template)+' · основная надпись по ГОСТ 2.104 внутри</div>';
+  }catch(e){$('gostResult').textContent='ошибка: '+e.message}
+}
+$('gostDocxBtn').onclick=()=>gostMake('docx');
+$('gostPdfBtn').onclick=()=>gostMake('pdf');
+
+init(); setInterval(refreshSessions,7000); loadSimCases(); emModeToggle(); loadGostTemplates();
 </script>
 </body>
 </html>

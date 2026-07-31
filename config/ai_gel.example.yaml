@@ -1,47 +1,84 @@
-# Полный пример конфигурации AI-GEL.
+# ════════════════════════════════════════════════════════════════════════════
+#  AI-GEL — файл настроек (пример).
+#
+#  КАК ПОЛЬЗОВАТЬСЯ (всего 2 действия):
+#    1) cp config/ai_gel.example.yaml config/ai_gel.yaml
+#    2) отредактируйте ШАГ 1 и ШАГ 2 под вашу машину, перезапустите сервис.
+#
+#  Подробная инструкция с картинками сценариев: docs/ru/CONFIG.md
+#  Формат YAML: отступы ТОЛЬКО пробелами (2), «#» — комментарий.
+#  Свой путь к файлу: переменная AI_GEL_CONFIG=/полный/путь.yaml
+# ════════════════════════════════════════════════════════════════════════════
 
+# ═══ ШАГ 1 (обязательный): языковая модель ═══════════════════════════════════
+# Нужен OpenAI-совместимый API. Ниже — три типичных блока; оставьте СВОЙ,
+# остальные удалите или выключите (enabled: false).
 providers:
+  # ── Вариант А: LM Studio на этой же машине ────────────────────────────────
+  # LM Studio → вкладка Developer → Start Server (порт 1234) → впишите
+  # в default_model имя модели ровно как в заголовке чата LM Studio.
   - name: lmstudio
-    kind: openai_compatible            # OpenAI-совместимый API (LM Studio, vLLM, llama.cpp, …)
+    kind: openai_compatible
     base_url: http://127.0.0.1:1234/v1
-    api_key_env: LMSTUDIO_API_KEY      # значение берётся из переменной окружения
-    default_model: qwen2.5-coder
+    default_model: qwen2.5-coder-32b-instruct
+    is_default: true                     # эта модель — основная для агента
     enabled: true
-    is_default: true
-    # proxy_env: CORP_PROXY            # прокси из окружения (приоритетнее)
-    # proxy_url: http://proxy.local:8080
 
-  - name: openrouter
-    kind: openrouter
-    base_url: https://openrouter.ai/api/v1
-    api_key_env: OPENROUTER_API_KEY
-    default_model: qwen/qwen-2.5-coder-32b-instruct
-    # is_default: false
+  # ── Вариант Б: Ollama ──────────────────────────────────────────────────────
+  # - name: ollama
+  #   kind: openai_compatible
+  #   base_url: http://127.0.0.1:11434/v1
+  #   default_model: qwen2.5:32b          # любая скачанная через ollama pull
+  #   is_default: true
+  #   enabled: true
 
-  # Mock-провайдер для E2E без ключей (tools/mock_llm.py):
+  # ── Вариант В: облако (OpenRouter) ─────────────────────────────────────────
+  # Ключ — ТОЛЬКО в переменной окружения: export OPENROUTER_API_KEY="sk-or-..."
+  # В файле храним ИМЯ переменной, а не сам ключ (файл может попасть в git).
+  # - name: openrouter
+  #   kind: openrouter
+  #   base_url: https://openrouter.ai/api/v1
+  #   api_key_env: OPENROUTER_API_KEY
+  #   default_model: qwen/qwen-2.5-coder-32b-instruct
+  #   is_default: true
+  #   enabled: true
+
+  # ── Вариант Г: демо без GPU — мок из tools/mock_llm.py --port 8321 ─────────
   # - name: mock
   #   kind: openai_compatible
   #   base_url: http://127.0.0.1:8321/v1
-  #   is_default: true
   #   default_model: mock-engineer
+  #   is_default: true
+  #   enabled: true
 
+  # Необязательно для любого провайдера:
+  #   api_key_env: ИМЯ_ПЕРЕМЕННОЙ         # ключ из окружения
+  #   proxy_env: CORP_PROXY               # или прокси из окружения
+  #   proxy_url: http://proxy.local:8080  # или явный адрес прокси
+
+# ═══ ШАГ 2 (рекомендуемый): embedding для семантического поиска (RAG) ════════
+# Без этой секции всё работает, но поиск по памяти — по словам, не по смыслу.
+# Тот же LM Studio: скачайте text-embedding-nomic-embed-text-v1.5 и включите.
 embedding:
   base_url: http://127.0.0.1:1234/v1
   model: text-embedding-nomic-embed-text-v1.5
-  api_key_env: LMSTUDIO_API_KEY
-  dimensions: 768                      # nomic-embed-text → 768; иначе мигрировать vector-колонку
+  # api_key_env: LMSTUDIO_API_KEY        # нужен, только если сервер требует ключ
+  dimensions: 768                        # ⚠️ должно совпадать с моделью!
+                                         # nomic = 768; ошибка будет видна явно.
+# Для Ollama-embedding достаточно окружения: AI_GEL_OLLAMA_URL,
+# AI_GEL_OLLAMA_EMBED_MODEL — тогда эта секция не нужна.
 
-# Для Ollama достаточно переменных окружения (AI_GEL_OLLAMA_URL,
-# AI_GEL_OLLAMA_EMBED_MODEL) — секция embedding тогда не нужна.
+# ═══ Необязательное: тонкая настройка (дефолты разумные) ═════════════════════
 
+# Память/RAG: сколько фрагментов подмешивать в контекст и глубина обхода графа.
 rag:
   top_k: 8
   hop_depth: 2
 
-# Автономный агент: уточняющие вопросы перед стартом.
+# Автономный агент: уточняющие вопросы перед стартом проекта.
 agent:
   clarify: auto                    # auto (только при недостаточном ТЗ) | always | off
-  clarify_max_questions: 2         # 1..4 коротких вопроса; сессия встаёт в awaiting_input
+  clarify_max_questions: 2         # 1..4 коротких вопроса; сессия встанет в awaiting_input
 
 # Онтологическая библиотека узлов-деталей.
 ontology:
@@ -49,11 +86,11 @@ ontology:
 
 # Встроенные симуляторы (/v1/sim/*).
 sim:
-  openfoam_enabled: true           # auto-режим: поверх формул — FV-проверка icoFoam
-  max_grid: 300                    # предел сетки ЭМ-решателя (nx, ny ≤ 300)
+  openfoam_enabled: true           # false = не пытаться запускать OpenFOAM-проверки
+  max_grid: 300                    # потолок сетки ЭМ-решателя (nx, ny ≤ 300)
 
-# HTTP-защита (production).
+# HTTP-защита (для публичного сервера).
 security:
-  headers: true                    # X-Content-Type-Options, X-Frame-Options, COOP…
-  max_body_mb: 25                  # жёсткий предел тела запроса (растровые VTK/gcode)
-  rate_limit_rpm: 0                # 0 = выкл.; напр. 120 — токен/IP лимит на POST/PUT/DELETE
+  headers: true                    # X-Content-Type-Options, X-Frame-Options и т.п.
+  max_body_mb: 25                  # лимит тела запроса (STL/VTK загрузки)
+  rate_limit_rpm: 0                # 0 = выкл.; например 120 — лимит запросов/мин на IP

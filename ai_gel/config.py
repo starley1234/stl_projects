@@ -94,7 +94,13 @@ def embedding() -> dict:
 
 def rag() -> dict:
     r = dict(load().get("rag") or {})
-    return {"top_k": int(r.get("top_k", 8)), "hop_depth": int(r.get("hop_depth", 2))}
+    return {"top_k": int(r.get("top_k", 8)),
+            "hop_depth": int(r.get("hop_depth", 2)),
+            # Stage-2 deterministic reranker (memory/rerank.py): over-fetch
+            # stage-1 candidates, re-score with inspectable features.
+            "rerank": bool(r.get("rerank", True)),
+            "candidate_multiplier": max(1, int(r.get("candidate_multiplier", 3))),
+            "rerank_weights": dict(r.get("rerank_weights") or {}) or None}
 
 
 def agent() -> dict:
