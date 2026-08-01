@@ -88,6 +88,17 @@ async def _lifespan(app):
                 _c.execute('SELECT 1')
             DB_PROBE.update(connected=True, error='')
             print("AI-GEL: database connection OK")
+            # Auto-apply the core schema (idempotent) so an external/fresh DB works
+            # without manually running db/init.sql.
+            try:
+                from ai_gel.db import ensure_core_schema
+                r = ensure_core_schema(url)
+                if r.get("applied"):
+                    print(f"AI-GEL: core schema ensured ({r['applied']}/{r['statements']} statements)")
+                if r.get("errors"):
+                    print(f"AI-GEL:   schema notes: {r['errors'][:3]}")
+            except Exception as se:
+                print("AI-GEL: schema bootstrap skipped:", se)
         else:
             print("AI-GEL: database not configured (RAG/memory disabled)")
     except Exception as e:
