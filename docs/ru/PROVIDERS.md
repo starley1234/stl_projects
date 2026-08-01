@@ -1,8 +1,33 @@
 # AI-GEL: провайдеры LLM/VLM и embedding (RAG)
 
-## Способ 1 (рекомендуемый): статическая конфигурация
+> **Способ по умолчанию — единый `.env`** (см. [CONFIG.md](CONFIG.md)):
+> `LOCAL_LLM_URL`/`LOCAL_LLM_MODEL`/`LOCAL_LLM_API_KEY`, `OPENROUTER_*`,
+> `EMBEDDING_URL`/`EMBEDDING_MODEL`/`EMBEDDING_DIMENSIONS`/`EMBEDDING_KEY`.
+> YAML ниже — **явное переопределение** для per-host тонкой настройки.
 
-Все параметры подключения описываются в **`config/ai_gel.yaml`** (путь переопределяется `AI_GEL_CONFIG`). Провайдеры из конфига автоматически синхронизируются в БД при старте API; секция `embedding` работает **напрямую, без регистрации провайдера** — наиболее частая причина «RAG не подключается» заключалась именно в том, что embedding зависел от отдельно прописываемого `AI_GEL_EMBEDDING_PROVIDER_ID`.
+## Способ 1 (рекомендуемый): единый `.env`
+
+Минимум для запуска агента (любой OpenAI-совместимый endpoint — LM Studio, Ollama, vLLM):
+
+```ini
+LLM_DEFAULT_PROVIDER=local
+LOCAL_LLM_URL=http://127.0.0.1:1234/v1
+LOCAL_LLM_MODEL=qwen2.5-coder-32b-instruct
+LOCAL_LLM_API_KEY=sk-local
+
+EMBEDDING_URL=http://127.0.0.1:1234/v1
+EMBEDDING_MODEL=text-embedding-qwen3-embedding-0.6b
+EMBEDDING_DIMENSIONS=1024
+EMBEDDING_KEY=sk-local
+```
+
+Embedding-секция работает **напрямую, без регистрации провайдера** — это устраняет
+главную причину «RAG не подключается». **Реестра провайдеров в БД больше нет:**
+LLM/VLM/embedding берутся напрямую из `.env`, поэтому работают даже без базы.
+
+## Способ 2: статический YAML (явное переопределение)
+
+Все параметры подключения описываются в **`config/ai_gel.yaml`** (путь переопределяется `AI_GEL_CONFIG`). Если YAML задаёт секцию `providers`/`embedding`, она важнее переменных окружения.
 
 ```yaml
 providers:
@@ -27,11 +52,14 @@ rag: { top_k: 8, hop_depth: 2 }
 
 Полный шаблон: `config/ai_gel.example.yaml`.
 
-## Способ 2: registry через API
+## Способ 3: registry через API (не используется)
 
-`POST /v1/providers` (те же поля). Для embedding укажите переменные `AI_GEL_EMBEDDING_PROVIDER_ID` и `AI_GEL_EMBEDDING_MODEL`, либо сделайте провайдера default — если его `default_model` умеет `/embeddings`, память сама попробует его (проба кешируется).
+Раньше провайдеров можно было регистрировать через `POST /v1/providers`. Теперь
+это **no-op**: провайдеры читаются только из `.env`. Настройте
+`LOCAL_LLM_*/OPENROUTER_LLM_*` и перезапустите сервис. Эндпоинт оставлен для
+обратной совместимости и возвращает информационное сообщение.
 
-## Способ 3: локальная Ollama
+## Способ 4: локальная Ollama
 
 ```bash
 ollama pull nomic-embed-text
@@ -42,9 +70,9 @@ export AI_GEL_OLLAMA_URL=http://127.0.0.1:11434
 ## Диагностика «RAG не подключается»
 
 ```bash
-curl http://localhost:8083/health                       # секция embedding: backend + detail
-curl http://localhost:8083/v1/memory/embeddings/status  # то же отдельно
-curl -X POST http://localhost:8083/v1/memory/embeddings/test   # живой пробный вызов + размерность
+curl http://localhost:8117/health                       # секция embedding: backend + detail
+curl http://localhost:8117/v1/memory/embeddings/status  # то же отдельно
+curl -X POST http://localhost:8117/v1/memory/embeddings/test   # живой пробный вызов + размерность
 ```
 
 `probe: ok` и `measured_dimension: 768` → память работает семантически. Типичные ошибки:

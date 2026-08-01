@@ -4,13 +4,18 @@ services:
     env_file:
       - .env
     ports:
-      - "${AI_GEL_PORT:-8083}:8000"
+      - "${APP_PORT:-8117}:${APP_PORT:-8117}"
     volumes:
       - ./data:/workspace/data
       - ./config:/app/config:ro
+      # Mount the live .env so the app reads the CURRENT values at every startup
+      # (env_file alone bakes values at create time; a restart wouldn't refresh).
+      - ./.env:/app/.env:ro
     environment:
-      AI_GEL_WORKSPACE: /workspace/data/jobs
-      AI_GEL_DATABASE_URL: "${AI_GEL_DATABASE_URL:-postgresql://ai_gel:ai_gel@postgres:5432/ai_gel}"
+      APP_HOST: 0.0.0.0
+      APP_PORT: "${APP_PORT:-8117}"
+      WORKSPACE_PATH: /workspace/data/jobs
+      DATABASE_URL: "${DATABASE_URL:-postgresql://ai_gel:${POSTGRES_PASSWORD:-ai_gel}@postgres:5432/${POSTGRES_DB:-ai_gel}}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -23,9 +28,10 @@ services:
     volumes:
       - ./data:/workspace/data
       - ./config:/app/config:ro
+      - ./.env:/app/.env:ro
     environment:
-      AI_GEL_WORKSPACE: /workspace/data/jobs
-      AI_GEL_DATABASE_URL: "${AI_GEL_DATABASE_URL:-postgresql://ai_gel:ai_gel@postgres:5432/ai_gel}"
+      WORKSPACE_PATH: /workspace/data/jobs
+      DATABASE_URL: "${DATABASE_URL:-postgresql://ai_gel:${POSTGRES_PASSWORD:-ai_gel}@postgres:5432/${POSTGRES_DB:-ai_gel}}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -33,17 +39,23 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     environment:
-      POSTGRES_DB: "${AI_GEL_POSTGRES_DB:-ai_gel}"
-      POSTGRES_USER: "${AI_GEL_POSTGRES_USER:-ai_gel}"
-      POSTGRES_PASSWORD: "${AI_GEL_POSTGRES_PASSWORD:-ai_gel}"
+      POSTGRES_DB: "${POSTGRES_DB:-ai_gel}"
+      POSTGRES_USER: "${POSTGRES_USER:-ai_gel}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-ai_gel}"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${AI_GEL_POSTGRES_USER:-ai_gel} -d $${AI_GEL_POSTGRES_DB:-ai_gel}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-ai_gel} -d $${POSTGRES_DB:-ai_gel}"]
       interval: 5s
       timeout: 5s
       retries: 20
     volumes:
       - ai_gel_pg:/var/lib/postgresql/data
       - ./db/init.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    networks:
+      default:
+        aliases:
+          # reachable both by service name and the common `db-host` alias, so a
+          # DATABASE_URL pointing at db-host keeps resolving.
+          - db-host
 
 volumes:
   ai_gel_pg:

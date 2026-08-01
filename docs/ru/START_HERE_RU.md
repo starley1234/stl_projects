@@ -1,15 +1,14 @@
 # AI-GEL — быстрый старт
 
-> 🔧 **Настройка файла конфигурации за 2 шага: [CONFIG.md](CONFIG.md)** — как подключить LLM и семантический поиск, без опыта.
-
-Это самодостаточный Docker-проект. Для первого запуска нужны Windows 11 + WSL2 + Docker Desktop или Linux + Docker Compose.
+> 🔧 **Настройка в одном файле `.env`: [CONFIG.md](CONFIG.md)** — LLM, embedding, БД, MCP. Это самодостаточный Docker-проект. Для первого запуска нужны Windows 11 + WSL2 + Docker Desktop или Linux + Docker Compose.
 
 ## Запуск за 5 минут
 
 ```bash
 cd AI-GEL
 cp .env.example .env
-# Откройте .env и смените AI_GEL_POSTGRES_PASSWORD перед production-запуском.
+# Откройте .env: минимум — LOCAL_LLM_URL/MODEL (любой OpenAI-совместимый сервер).
+# Поменяйте POSTGRES_PASSWORD перед production-запуском.
 docker compose up --build -d
 ./scripts/doctor.sh
 ./scripts/acceptance_test.sh
@@ -17,14 +16,14 @@ docker compose up --build -d
 
 После успешного теста:
 
-- Web Lab: `http://localhost:8083/`
-- API/Swagger: `http://localhost:8083/docs`
-- Health: `http://localhost:8083/health`
+- Web Lab: `http://localhost:8117/`
+- API/Swagger: `http://localhost:8117/docs`
+- Health: `http://localhost:8117/health`
 
 Порт меняется в `.env`:
 
 ```env
-AI_GEL_PORT=8083
+APP_PORT=8117
 ```
 
 ## Первые действия в интерфейсе

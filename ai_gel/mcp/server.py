@@ -231,7 +231,7 @@ def agent_session_answer(session_id: str, answers: dict | None = None,
 
 @mcp.tool()
 def list_providers() -> list[dict]:
-    """List configured LLM providers (from config file or DB registry)."""
+    """List configured LLM providers (read directly from .env / config)."""
     from ai_gel.providers.service import ProviderService
     return ProviderService().list()
 
@@ -500,3 +500,116 @@ def documents_create_gost(filename: str, template: str = "specification",
     (create_gost_pdf if fmt == "pdf" else create_gost_docx)(p, **common)
     return {"path": str(p), "file": f"{ddir.name}/{p.name}",
             "template": template, "title": tpl.title}
+
+
+# ---------------- parity: CAD (FreeCAD), VLM, image reconstruction ----------------
+
+@mcp.tool()
+def build_freecad(name: str, source: str) -> dict:
+    """Create a parametric FreeCAD part from a Python Part build script.
+
+    The script must create `doc` (App.newDocument) and add a Part::Feature; the
+    adapter exports editable .FCStd + STEP + STL + render. Returns job id,
+    metrics and artifacts."""
+    req = EngineeringJobRequest(name=name, engine="freecad", source=source)
+    return EngineeringEngine().execute(req).model_dump()
+
+
+@mcp.tool()
+def build_cad(name: str, source: str, engine: str = "openscad",
+              parameters: dict | None = None) -> dict:
+    """Generic CAD build: engine = openscad | freecad. Single entry point."""
+    req = EngineeringJobRequest(name=name, engine=engine, source=source,
+                                parameters=parameters or {})
+    return EngineeringEngine().execute(req).model_dump()
+
+
+@mcp.tool()
+def get_job(job_id: str) -> dict:
+    """Load a persisted CAD job result (metrics + artifacts)."""
+    p = ROOT / job_id / "result.json"
+    if not p.is_file():
+        raise FileNotFoundError(f"job {job_id} not found")
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+@mcp.tool()
+def vlm_audit(job_id: str, requirements: str, filename: str = "preview.png",
+              provider_id: str | None = None, model: str | None = None) -> dict:
+    """VLM visual audit of a job's render against requirements."""
+    from ai_gel.vlm import audit_render
+    from ai_gel.core.security import artifact_path
+    return audit_render(artifact_path(job_id, filename), requirements, provider_id, model)
+
+
+@mcp.tool()
+def vlm_describe_part(image_path: str, notes: str = "",
+                      provider_id: str | None = None, model: str | None = None) -> dict:
+    """Reverse-engineer a mechanical part from an image (workspace path): photo →
+    engineering spec + draft CAD source (no build)."""
+    from ai_gel.vlm import describe_part
+    return describe_part(job_file(image_path), notes, provider_id, model)
+
+
+@mcp.tool()
+def agent_reconstruct_from_image(image_path: str, notes: str = "",
+                                 auto_build: bool = True, validate: bool = True,
+                                 engine: str | None = None,
+                                 provider_id: str | None = None, model: str | None = None,
+                                 project_id: str | None = None) -> dict:
+    """Full image→part pipeline (workspace image path): VLM describe → RAG
+    precedents → CAD build → visual validation of the built model vs the photo."""
+    from ai_gel.reconstruct import reconstruct
+    return reconstruct(job_file(image_path), notes, auto_build=auto_build,
+                       validate=validate, engine_override=engine,
+                       provider_id=provider_id, model=model, project_id=project_id)
+
+
+@mcp.tool()
+def agent_session_list() -> list[dict]:
+    """List autonomous agent sessions (newest first)."""
+    from ai_gel.agent_loop import Session
+    base = Session("x").dir.parent
+    out = []
+    if base.exists():
+        for d in sorted(base.iterdir()):
+            f = d / "session.json"
+            if f.is_file():
+                st = json.loads(f.read_text(encoding="utf-8"))
+                out.append({"id": st["id"], "brief": st["brief"][:120],
+                            "status": st["status"], "iteration": st["iteration"],
+                            "artifacts": len(st["artifacts"])})
+    return sorted(out, key=lambda z: z.get("updated_at", ""), reverse=True)
+
+
+@mcp.tool()
+def agent_clarify(brief: str, fields: dict | None = None) -> dict:
+    """Readiness score + clarifying questions for a design brief (no LLM needed)."""
+    from ai_gel.agent_interview import clarify
+    r = clarify(brief, fields or {})
+    return r.model_dump()
+
+
+@mcp.tool()
+def export_job_vtk(job_id: str) -> dict:
+    """Convert a job's STL mesh to VTK (for ParaView/field post-processing)."""
+    from ai_gel.cae.results import mesh_to_vtk
+    return mesh_to_vtk((ROOT / job_id).resolve())
+
+
+@mcp.tool()
+def slice_model(stl_path: str, profile_path: str, output_name: str = "model.gcode") -> dict:
+    """Slice a workspace STL with a CuraEngine profile → G-code (operator review required)."""
+    from ai_gel.tools.manufacturing import slice_cura
+    stl = job_file(stl_path)
+    profile = job_file(profile_path)
+    return slice_cura(stl, profile, stl.parent / output_name)
+
+
+@mcp.tool()
+def create_document_pdf(title: str, text: str = "", filename: str = "document") -> dict:
+    """Create a simple PDF engineering document inside the workspace."""
+    from ai_gel.tools.documents import create_pdf
+    p = ROOT / (filename.replace("/", "_") + ".pdf")
+    create_pdf(p, title, text)
+    return {"path": str(p)}

@@ -9,4 +9,4 @@ down:
 logs:
 	docker compose logs -f ai-gel worker
 health:
-	curl -fsS http://localhost:$${AI_GEL_PORT:-8083}/health
+	curl -fsS http://localhost:$${APP_PORT:-8117}/health

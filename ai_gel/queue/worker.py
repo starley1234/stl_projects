@@ -21,8 +21,19 @@ def finish(i, state, result=None, error=None):
         c.execute('UPDATE queued_jobs SET state=%s,result=%s,error=%s,finished_at=now() WHERE id=%s', (state, json.dumps(result), error, i))
 
 def main():
+    """Long-running SKIP LOCKED worker. Survives transient DB outages: a missing
+    or unreachable database is logged and retried with backoff rather than
+    killing the process (so it recovers once the DB comes up)."""
+    backoff = 5
     while True:
-        j = next_job()
+        try:
+            j = next_job()
+        except Exception as e:
+            print(f"AI-GEL worker: database unavailable ({e}); retrying in {backoff}s", flush=True)
+            time.sleep(backoff)
+            backoff = min(backoff * 2, 60)
+            continue
+        backoff = 5
         if not j:
             time.sleep(1)
             continue

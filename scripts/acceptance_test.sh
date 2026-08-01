@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # AI-GEL post-deployment acceptance test. Run from repository root.
 set -Eeuo pipefail
-BASE_URL="${AI_GEL_TEST_URL:-http://localhost:8083}"
+BASE_URL="${AI_GEL_TEST_URL:-http://localhost:8117}"
 fail(){ echo "FAIL: $*" >&2; exit 1; }
 json(){ python3 -c "$1"; }
 echo "== AI-GEL acceptance test: $BASE_URL =="

@@ -33,5 +33,6 @@ ENV AI_GEL_GIT_SHA=${GIT_SHA}
 LABEL org.opencontainers.image.title="AI-GEL" \
       org.opencontainers.image.description="Autonomous generative engineering lab (CAD/CAE/CFD/EM/RAG/agent)" \
       org.opencontainers.image.revision=${GIT_SHA}
+# The server reads APP_HOST / APP_PORT from the unified .env (default 8000).
 EXPOSE 8000
-CMD ["python3", "-m", "uvicorn", "ai_gel.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python3", "-m", "ai_gel.server"]

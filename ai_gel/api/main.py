@@ -1,6 +1,6 @@
 from __future__ import annotations
 from pathlib import Path
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from ai_gel.core.schemas import EngineeringJobRequest, JobResponse
@@ -19,16 +19,52 @@ from contextlib import asynccontextmanager
 
 @asynccontextmanager
 async def _lifespan(app):
-    # Providers declared statically in config/ai_gel.yaml are synced into the DB
-    # registry at boot so the whole stack (chat/VLM/agent) sees them at once.
+    # Providers come straight from .env (no DB registry) — nothing to sync.
+    # Diagnostic: show which .env was loaded and the effective LLM provider(s),
+    # so a misconfigured/stale LOCAL_LLM_URL is obvious at startup.
     try:
         from ai_gel import config as _cfg
-        from ai_gel.providers.service import ProviderService
-        if os.getenv('AI_GEL_DATABASE_URL'):
-            names = _cfg.sync_providers(ProviderService())
-            if names: print("AI-GEL: config providers synced:", ", ".join(names))
+        from ai_gel._env import DOTENV_INFO
+        provs = _cfg.providers()
+        src = f".env found: {DOTENV_INFO['path']}" if DOTENV_INFO.get('found') else ".env NOT found (using process env / compose env_file)"
+        print(f"AI-GEL: config source — {src}")
+        try:
+            from ai_gel import config as _c2
+            print(f"AI-GEL: database — {_c2.database().get('url_masked') or '<not configured>'}")
+        except Exception:
+            pass
+        raw = DOTENV_INFO.get('raw') or {}
+        if raw:
+            print(f"AI-GEL: .env raw values — LOCAL_LLM_URL={raw.get('LOCAL_LLM_URL','<unset>')!r} "
+                  f"LOCAL_LLM_MODEL={raw.get('LOCAL_LLM_MODEL','<unset>')!r} "
+                  f"EMBEDDING_URL={raw.get('EMBEDDING_URL','<unset>')!r}")
+        if DOTENV_INFO.get('duplicates'):
+            print(f"AI-GEL: WARNING — duplicate keys in .env (FIRST wins): {DOTENV_INFO['duplicates']}")
+            for k, items in (DOTENV_INFO.get('duplicate_detail') or {}).items():
+                used = next((it for it in items if it.get('used')), items[0])
+                others = [f"line {it['line']}={it['value']!r}" for it in items]
+                print(f"AI-GEL:   {k}: " + " | ".join(others) + f"  -> using line {used['line']}")
+        if provs:
+            for p in provs:
+                print(f"AI-GEL: provider '{p['name']}'{' (default)' if p.get('is_default') else ''} "
+                      f"-> {p.get('base_url')} model={p.get('default_model')} "
+                      f"key={'set' if _cfg.api_key_for(p) else 'none'}")
+        else:
+            print("AI-GEL: WARNING — no LLM provider configured. Set LOCAL_LLM_URL/MODEL in .env.")
     except Exception as e:
-        print("AI-GEL: provider sync skipped:", e)
+        print("AI-GEL: provider diagnostic skipped:", e)
+    # Reconcile pgvector column dimension with EMBEDDING_DIMENSIONS (.env unify).
+    try:
+        from ai_gel import config as _cfg
+        from ai_gel.memory.store import ensure_vector_dimensions
+        if os.getenv('AI_GEL_DATABASE_URL'):
+            emb = _cfg.embedding()
+            dims = int(emb.get('dimensions', 768)) if emb else 768
+            r = ensure_vector_dimensions(dims)
+            if r.get('applied'):
+                print("AI-GEL: vector dimension reconciled:", r['changed'])
+    except Exception as e:
+        print("AI-GEL: vector dimension reconcile skipped:", e)
     # Ontology autoseed on empty table (opt-in via config ontology.seed_on_boot).
     try:
         from ai_gel import config as _cfg
@@ -41,10 +77,37 @@ async def _lifespan(app):
                 print(f"AI-GEL: ontology seeded ({r['seeded']} nodes)")
     except Exception as e:
         print("AI-GEL: ontology autoseed skipped:", e)
+    # Early DB connectivity probe — surface auth/credential problems at startup
+    # (instead of a confusing mid-session "RAG недоступен") with the exact fix.
+    try:
+        from ai_gel import config as _cfg
+        url = _cfg.database().get('url')
+        if url:
+            from psycopg import connect as _connect
+            with _connect(url, connect_timeout=5) as _c:
+                _c.execute('SELECT 1')
+            DB_PROBE.update(connected=True, error='')
+            print("AI-GEL: database connection OK")
+        else:
+            print("AI-GEL: database not configured (RAG/memory disabled)")
+    except Exception as e:
+        msg = str(e)[:300]
+        DB_PROBE.update(connected=False, error=msg)
+        print(f"AI-GEL: WARNING — database connection failed: {msg}")
+        low = msg.lower()
+        if 'authentication failed' in low or 'password' in low or 'role' in low:
+            print("AI-GEL:   → credential mismatch. PostgreSQL sets POSTGRES_PASSWORD ONLY on the")
+            print("AI-GEL:     first volume init. Reset the volume and rebuild:")
+            print("AI-GEL:       docker compose down -v && docker compose up -d --build")
+            print("AI-GEL:     and make sure POSTGRES_PASSWORD matches the password in DATABASE_URL.")
+        elif 'resolve' in low or 'timeout' in low or 'refused' in low:
+            print("AI-GEL:   → the DB host is not reachable from the container. For a host-side DB use")
+            print("AI-GEL:     host.docker.internal (Docker Desktop) or the DB's network address.")
     yield
 
-app = FastAPI(title="AI-GEL", version="0.4.0", description="Open-source autonomous generative engineering lab", lifespan=_lifespan)
+app = FastAPI(title="AI-GEL", version="0.5.0", description="Open-source autonomous generative engineering lab", lifespan=_lifespan)
 engine=EngineeringEngine(); jobs:dict[str,JobResponse]={}
+DB_PROBE: dict = {"connected": False, "error": ""}
 
 from ai_gel.api.ontology_router import router as _ontology_router
 from ai_gel.api.sim_router import router as _sim_router
@@ -54,16 +117,42 @@ app.include_router(_sim_router)
 @app.get('/version')
 def version():
     import platform, fastapi, pydantic
-    return {'app': 'AI-GEL', 'api': '0.3.0', 'git_sha': os.getenv('AI_GEL_GIT_SHA', 'dev'),
+    return {'app': 'AI-GEL', 'api': '0.5.0', 'git_sha': os.getenv('AI_GEL_GIT_SHA', 'dev'),
             'python': platform.python_version(), 'fastapi': fastapi.__version__,
             'pydantic': pydantic.VERSION, 'platform': platform.platform()}
+
+@app.get('/v1/config')
+def public_config():
+    """Non-secret configuration view for the UI status/settings panel."""
+    from ai_gel import config as _cfg
+    from ai_gel._env import DOTENV_INFO
+    emb = _cfg.embedding()
+    providers_view = [{'name': p['name'], 'kind': p.get('kind'), 'base_url': p.get('base_url'),
+                       'is_default': bool(p.get('is_default')), 'default_model': p.get('default_model'),
+                       'has_key': bool(_cfg.api_key_for(p))} for p in _cfg.providers()]
+    mcp = _cfg.mcp()
+    return {'app': _cfg.app(), 'database': {'enabled': _cfg.database().get('enabled'),
+            'url_masked': _cfg.database().get('url_masked'),
+            'connected': DB_PROBE.get('connected', False), 'error': DB_PROBE.get('error', '')},
+            'dotenv': {'found': DOTENV_INFO.get('found'), 'path': DOTENV_INFO.get('path'),
+                       'raw': DOTENV_INFO.get('raw') or {}, 'duplicates': DOTENV_INFO.get('duplicates') or [],
+                       'duplicate_detail': DOTENV_INFO.get('duplicate_detail') or {}},
+            'embedding': {'configured': bool(emb.get('base_url') and emb.get('model')),
+                          'dimensions': int(emb.get('dimensions', 768)) if emb else 768,
+                          'model': emb.get('model')},
+            'providers': providers_view,
+            'mail': {'enabled': _cfg.mail().get('enabled')},
+            'messengers': {'telegram': _cfg.messengers().get('telegram_enabled')},
+            'mcp': {'count': mcp['count'], 'servers': list(mcp['servers'].keys())},
+            'agent': _cfg.agent()}
 @app.get('/health')
 def health():
     from ai_gel.memory.store import embedding_status
     tools={'openscad':bool(find_tool('openscad')),'freecad':bool(find_tool('FreeCADCmd') or find_tool('freecadcmd') or os.getenv('AI_GEL_FREECAD_PYTHON')),'gmsh':bool(find_tool('gmsh')),'calculix':bool(find_tool('ccx')),'openfoam':bool(find_tool('icoFoam'))}
     try: emb=embedding_status()
     except Exception as e: emb={'backend':'error','detail':str(e)[:200]}
-    return {'status':'ok','tools':tools,'database':bool(os.getenv('AI_GEL_DATABASE_URL')),'embedding':emb}
+    return {'status':'ok','tools':tools,'database':bool(os.getenv('AI_GEL_DATABASE_URL')),
+            'database_connected':DB_PROBE.get('connected',False),'database_error':DB_PROBE.get('error',''),'embedding':emb}
 @app.post('/v1/jobs',response_model=JobResponse)
 def create_job(request:EngineeringJobRequest):
     inc('cad_jobs'); r=engine.execute(request);jobs[r.id]=r; inc('cad_jobs_succeeded' if r.state.value=='succeeded' else 'cad_jobs_failed'); return r
@@ -139,13 +228,13 @@ def embeddings_status():
 def embeddings_test():
     # Actionable answer to "RAG не подключается": fires a real probe through the
     # effective backend and reports the measured dimension against the schema.
-    from ai_gel.memory.store import embedding_status, reset_embedding_probe
+    from ai_gel.memory.store import embedding_status
     try:
         v=EngineeringMemory().embedding('AI-GEL embedding connection probe: planetary gear mounting')
         st=embedding_status(); st['probe']='ok'; st['measured_dimension']=len(v)
         return st
     except Exception as e:
-        st=embedding_status(); st['probe']='failed'; st['error']=str(e)[:400]; reset_embedding_probe()
+        st=embedding_status(); st['probe']='failed'; st['error']=str(e)[:400]
         raise HTTPException(503,st)
 class DocumentIn(BaseModel): title:str; text:str=''; sections:list[dict]=[]; filename:str=Field(default='document',pattern=r'^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$')
 class IngestIn(BaseModel):
@@ -251,6 +340,50 @@ def visual_audit(x:VisualAuditIn):
     except FileNotFoundError: raise HTTPException(404,'Preview not found')
     except Exception as e: raise HTTPException(502,str(e))
 
+# ------------------------------------------------- image -> part (VLM + RAG)
+def _save_upload(image: UploadFile) -> Path:
+    """Persist an uploaded image into the workspace and return its path."""
+    import uuid
+    raw = image.file.read()
+    if not raw:
+        raise HTTPException(422, 'empty image upload')
+    ext = '.png'
+    fn = (image.filename or '').lower()
+    for e in ('.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'):
+        if fn.endswith(e):
+            ext = e
+            break
+    d = ROOT / ('img_' + uuid.uuid4().hex[:12]); d.mkdir(parents=True)
+    p = d / ('reference' + ext); p.write_bytes(raw)
+    return p
+
+@app.post('/v1/tools/vlm/describe')
+async def vlm_describe(image: UploadFile = File(...), notes: str = Form(''),
+                       provider_id: str | None = Form(None), model: str | None = Form(None)):
+    """VLM reverse-engineering: a photo of a part → structured engineering spec + draft CAD source."""
+    from ai_gel.vlm import describe_part
+    p = _save_upload(image)
+    try:
+        return {'image': str(p), **describe_part(p, notes, provider_id, model)}
+    except Exception as e:
+        raise HTTPException(502, str(e))
+
+@app.post('/v1/agent/reconstruct')
+async def reconstruct_from_image(image: UploadFile = File(...), notes: str = Form(''),
+                                 auto_build: bool = Form(True), do_validate: bool = Form(True),
+                                 engine: str | None = Form(None),
+                                 provider_id: str | None = Form(None), model: str | None = Form(None),
+                                 project_id: str | None = Form(None)):
+    """Full image→part pipeline: VLM describe → RAG precedents → CAD build → visual validation vs the photo."""
+    from ai_gel.reconstruct import reconstruct
+    p = _save_upload(image)
+    try:
+        return reconstruct(p, notes, auto_build=auto_build, validate=do_validate,
+                           engine_override=engine, provider_id=provider_id, model=model,
+                           project_id=project_id)
+    except Exception as e:
+        raise HTTPException(502, str(e))
+
 class OptimizationIn(BaseModel):
     request: EngineeringJobRequest
     plan: dict
@@ -314,8 +447,9 @@ def providers():
  except Exception as e:raise HTTPException(503,str(e))
 @app.post('/v1/providers')
 def provider_upsert(x:ProviderIn):
- try:return {'id':ProviderService().upsert(x.model_dump())}
- except Exception as e:raise HTTPException(422,str(e))
+ """Providers are sourced from .env only — runtime registration is ignored.
+    Configure LOCAL_LLM_*/OPENROUTER_LLM_* in .env and restart."""
+ return {'id':x.name,'note':'providers are read from .env; this call is a no-op'}
 @app.get('/v1/providers/{provider_id}/health')
 def provider_health(provider_id:str):
  try:
