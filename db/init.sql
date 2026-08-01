@@ -16,11 +16,8 @@ CREATE TABLE IF NOT EXISTS decision_log (
  problem text NOT NULL, evidence jsonb NOT NULL DEFAULT '{}'::jsonb, decision text NOT NULL,
  change_set jsonb NOT NULL DEFAULT '{}'::jsonb, outcome text, created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS decision_log_project_idx ON decision_log(project_id,created_at DESC);
-CREATE TABLE IF NOT EXISTS ai_providers (
- id uuid PRIMARY KEY, name text NOT NULL UNIQUE, kind text NOT NULL CHECK(kind IN ('openai_compatible','openrouter')),
- base_url text NOT NULL, api_key_env text, enabled boolean NOT NULL DEFAULT true, is_default boolean NOT NULL DEFAULT false,
- default_model text, config jsonb NOT NULL DEFAULT '{}'::jsonb, created_at timestamptz NOT NULL DEFAULT now());
-CREATE UNIQUE INDEX IF NOT EXISTS one_default_provider ON ai_providers ((is_default)) WHERE is_default;
+-- NOTE: the ai_providers DB registry has been removed; LLM/VLM/embedding providers
+-- are now sourced directly from .env (see ai_gel/providers/service.py).
 CREATE TABLE IF NOT EXISTS engineering_annotations (
  id uuid PRIMARY KEY, project_id uuid REFERENCES projects(id) ON DELETE CASCADE, job_id text NOT NULL, kind text NOT NULL,
  point_mm jsonb NOT NULL, normal jsonb NOT NULL, payload jsonb NOT NULL DEFAULT '{}'::jsonb, created_at timestamptz NOT NULL DEFAULT now());
@@ -30,8 +27,6 @@ CREATE TABLE IF NOT EXISTS queued_jobs (
 CREATE INDEX IF NOT EXISTS queued_jobs_state_idx ON queued_jobs(state, created_at);
 CREATE TABLE IF NOT EXISTS api_tokens (
  id uuid PRIMARY KEY, name text NOT NULL UNIQUE, token_hash text NOT NULL UNIQUE, role text NOT NULL CHECK(role IN ('viewer','engineer','admin')), enabled boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now(), last_used_at timestamptz);
-ALTER TABLE ai_providers ADD COLUMN IF NOT EXISTS proxy_url text;
-ALTER TABLE ai_providers ADD COLUMN IF NOT EXISTS proxy_env text;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS owner_token_id uuid REFERENCES api_tokens(id);
 CREATE TABLE IF NOT EXISTS printer_profiles (id uuid PRIMARY KEY, name text NOT NULL UNIQUE, engine text NOT NULL, profile_path text NOT NULL, metadata jsonb NOT NULL DEFAULT '{}'::jsonb, created_at timestamptz NOT NULL DEFAULT now());
 -- Ontology: concise reusable parametric part nodes (curated by strong LLM or seeded).

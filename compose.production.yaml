@@ -6,6 +6,9 @@ services:
       AI_GEL_CONFIG: "${AI_GEL_CONFIG:-/app/config/ai_gel.prod.yaml}"
       AI_GEL_RATE_LIMIT_RPM: "${AI_GEL_RATE_LIMIT_RPM:-120}"
       AI_GEL_MAX_BODY_MB: "${AI_GEL_MAX_BODY_MB:-25}"
+      # Внутренний порт контейнера фиксируем — Caddy (ниже) проксирует на него.
+      APP_HOST: "0.0.0.0"
+      APP_PORT: "8000"
     expose: ["8000"]
     ports: []
   caddy:
@@ -13,6 +16,7 @@ services:
     ports: ["80:80", "443:443"]
     environment:
       AI_GEL_DOMAIN: ${AI_GEL_DOMAIN:?Set a real DNS name}
+      AI_GEL_UPSTREAM_PORT: "8000"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

@@ -1,195 +1,150 @@
-# Файл настроек AI-GEL — понятная инструкция
+# Конфигурация AI-GEL (единый `.env`)
 
-AI-GEL работает **вообще без файла настроек** (запустится с дефолтами), но для
-полноценной работы LLM-агента и семантического поиска (RAG) настройка нужна.
-Этот документ — пошаговая инструкция без предположений об опыте.
-
----
-
-## Шаг 0. Где лежит файл и как он называется
-
-1. Скопируйте пример:
-   ```bash
-   cp config/ai_gel.example.yaml config/ai_gel.yaml
-   ```
-2. Откройте `config/ai_gel.yaml` в любом текстовом редакторе.
-3. Правила игры:
-   - формат — YAML: `ключ: значение`, вложенность — **двумя пробелами** (не табуляцией!);
-   - `#` в начале строки — комментарий, он ни на что не влияет;
-   - после каждой правки достаточно перезапустить сервис (`uvicorn`), файл перечитывается при старте;
-   - если YAML сломан (например, табуляция вместо пробелов), AI-GEL честно скажет об этом
-     в логе при старте и продолжит работу на дефолтах.
-
-> Свой путь к файлу можно задать переменной `AI_GEL_CONFIG=/полный/путь/к/файлу.yaml`.
-> Это удобно на сервере, где конфиг лежит отдельно от кода.
-
----
-
-## Шаг 1. Самое главное: подключить языковую модель (секция `providers`)
-
-Агент без LLM не думает, поэтому начинаем здесь. Нужен **OpenAI-совместимый API**.
-Три типичных сценария — выберите свой.
-
-### Вариант А. Локальная модель через LM Studio (проще всего начать)
-
-1. Установите [LM Studio](https://lmstudio.ai), скачайте модель (например, Qwen2.5-Coder-32B),
-   включите вкладку **Developer → Start Server** (порт 1234).
-2. В `ai_gel.yaml` раскомментируйте и поправьте блок:
-
-```yaml
-providers:
-  - name: lmstudio                       # любое имя, только для вас
-    kind: openai_compatible              # не менять
-    base_url: http://127.0.0.1:1234/v1   # адрес сервера LM Studio
-    default_model: qwen2.5-coder-32b-instruct   # ровно то имя, что LM Studio показывает в заголовке чата
-    is_default: true                     # эту модель агент использует всегда первой
-    enabled: true
-```
-
-- `api_key_env` для LM Studio **не нужен** — ключ не проверяется. Если строка про ключ
-  осталась в файле — не страшно.
-- Если LM Studio на другой машине — впишите её IP вместо `127.0.0.1`.
-
-### Вариант Б. Ollama
-
-Ollama тоже даёт OpenAI-совместимый API (порт 11434):
-
-```yaml
-providers:
-  - name: ollama
-    kind: openai_compatible
-    base_url: http://127.0.0.1:11434/v1
-    default_model: qwen2.5:32b         # любая скачанная `ollama pull` модель
-    is_default: true
-    enabled: true
-```
-
-### Вариант В. Облако (OpenRouter и т.п.)
-
-```yaml
-providers:
-  - name: openrouter
-    kind: openrouter
-    base_url: https://openrouter.ai/api/v1
-    api_key_env: OPENROUTER_API_KEY    # ⚠️ имя ПЕРЕМЕННОЙ ОКРУЖЕНИЯ, не сам ключ!
-    default_model: qwen/qwen-2.5-coder-32b-instruct
-    is_default: true
-    enabled: true
-```
-
-Ключ кладётся в окружение перед запуском:
-```bash
-export OPENROUTER_API_KEY="sk-or-..."
-```
-
-**Почему не вписать ключ прямо в файл?** Файл может уехать в git. Ключ — только
-в переменных окружения, в файле лишь имя переменной.
-
-### Можно объявить несколько моделей
-
-- Тот, у кого `is_default: true`, — основной (у агента «слабая» и «сильная» роли обе берутся отсюда, если не задано иное в расширенных настройках).
-- Остальные — запасные: веб-морда и API позволяют выбрать провайдера явно.
-- Лишнего ничего не будет: отключённые (`enabled: false`) просто игнорируются.
-
----
-
-## Шаг 2. Семантический поиск (секция `embedding`)
-
-Без этого шага всё работает, но поиск по памяти/RAG — по словам, а не по смыслу.
-Чтобы «втулка под ось 8 мм» находила «гильза Ø8», нужен embedding-сервер.
-
-Тот же LM Studio умеет embeddings: скачайте модель `text-embedding-nomic-embed-text-v1.5`
-и включите её в сервере. Тогда:
-
-```yaml
-embedding:
-  base_url: http://127.0.0.1:1234/v1            # тот же сервер
-  model: text-embedding-nomic-embed-text-v1.5   # имя embedding-модели в LM Studio
-  dimensions: 768                               # размерность вектора: у nomic — 768
-```
-
-**Единственное коварное место — `dimensions`.** Если указанное число не совпадёт
-с реальной размерностью модели, AI-GEL честно упадёт с понятной ошибкой при
-первом обращении к памяти. Как узнать размерность: у nomic-embed — 768,
-у многих e5/bge — 768 или 1024; точную цифра видна в `/v1/models` сервера или
-в документации модели. Смена размерности на существующей БД требует миграции
-(см. документ `PRODUCTION_RU.md`), поэтому выбирайте модель один раз.
-
-> Нет embedding-сервера? Закомментируйте секцию целиком — включится локальный
-> хэш-вектор: хуже для смыслового поиска, но всё продолжит работать.
-
----
-
-## Шаг 3. Остальные секции — можно не трогать
-
-Всё ниже имеет разумные дефолты. Трогайте, когда появится потребность.
-
-```yaml
-rag:
-  top_k: 8          # сколько фрагментов памяти подмешивать агенту в контекст
-  hop_depth: 2      # глубина обхода графа связей памяти (0 — выключить)
-
-agent:
-  clarify: auto                 # auto|always|off — задавать уточняющие вопросы перед стартом
-  clarify_max_questions: 2      # сколько вопросов максимум (1..4)
-
-ontology:
-  seed_on_boot: false           # true → при старте проверить и засеять 8 базовых узлов-деталей
-
-sim:
-  openfoam_enabled: true        # false — отключить FV-проверки OpenFOAM (если он не установлен)
-  max_grid: 300                 # потолок сетки встроенных решателей
-
-security:
-  headers: true                 # безопасные HTTP-заголовки — в production всегда true
-  max_body_mb: 25               # лимит тела запроса (загрузка STL/VTK)
-  rate_limit_rpm: 0             # 0 = без лимита; например 120 — защита публичного сервера
-```
-
----
-
-## Шаг 4. Проверка, что всё завелось
-
-После перезапуска сервиса:
+AI-GEL настраивается одним файлом **`.env`** в корне проекта. Скопируйте
+`.env.example` и заполните нужное:
 
 ```bash
-curl -s http://127.0.0.1:8010/health | python3 -m json.tool
+cp .env.example .env
 ```
 
-- `"ok": true` — API живо;
-- в ответе и в веб-морде (вкладка «Провайдеры» и индикаторы вверху страницы)
-  должен быть виден ваш провайдер со статусом `enabled`;
-- вкладка «Память / RAG» → кнопка «Диагностика» показывает, какой embedding-бэкенд
-  реально используется (`config` = всё по инструкции, `fallback` = секция не подхватилась).
+Все переменные **необязательны** — приложение стартует на безопасных дефолтах.
+`.env` **авторитетен**: при дублировании ключа побеждает **первое** определение
+(явная настройка не перекрывается «залипшим» примером ниже по файлу).
 
-Наиболее частые ошибки и их признаки:
+> YAML-файл `config/ai_gel.yaml` по-прежнему поддерживается как **явный
+> переопределитель** (путь через `AI_GEL_CONFIG`). Если в YAML задана секция
+> `providers`/`embedding`, она важнее переменных окружения. Для большинства
+> развёртываний достаточно `.env`.
 
-| Симптом | Причина | Лечение |
+---
+
+## Секции
+
+### Приложение
+```ini
+PROJECT_NAME="AI-GEL"
+ENVIRONMENT=development        # development | staging | production
+APP_HOST=0.0.0.0
+APP_PORT=8117                  # порт приложения; у каждого свой, чтобы не пересекаться
+APP_SECRET_KEY=...             # для production (auth/сессии); для localhost можно опустить
+```
+
+### LLM-провайдеры
+`LLM_DEFAULT_PROVIDER` выбирает приоритетного провайдера. Любой endpoint с
+OpenAI-совместимым API подойдёт (LM Studio, Ollama, vLLM, OpenRouter).
+
+```ini
+LLM_DEFAULT_PROVIDER=local     # local | openrouter
+
+# Локальный сервер (LM Studio / Ollama / vLLM)
+LOCAL_LLM_URL=http://127.0.0.1:1234/v1
+LOCAL_LLM_MODEL=qwen2.5-coder-32b-instruct
+LOCAL_LLM_API_KEY=sk-local     # LM Studio ключ не проверяет — можно любой
+
+# OpenRouter (облако)
+OPENROUTER_LLM_URL=https://openrouter.ai/api/v1
+OPENROUTER_MODEL=google/gemini-2.0-flash-lite:preview
+OPENROUTER_API_KEY=sk-or-...
+```
+
+### Embeddings (семантический поиск / RAG)
+Без этой секции всё работает, но поиск идёт по словам, а не по смыслу.
+
+```ini
+EMBEDDING_URL=http://127.0.0.1:1234/v1
+EMBEDDING_MODEL=text-embedding-qwen3-embedding-0.6b
+EMBEDDING_DIMENSIONS=1024      # должно совпадать с моделью; БД адаптируется автоматически
+EMBEDDING_KEY=sk-local
+```
+
+> При смене размерности AI-GEL на старте автоматически приводит колонки
+> `vector(N)` в PostgreSQL к нужному размеру (с потерей старых векторов —
+> переингест после смены). Это безопасно и идемпотентно.
+
+### База данных
+```ini
+DATABASE_URL=postgresql://user:pass@localhost:5432/dbname
+```
+Принимается также SQLAlchemy-форма `postgresql+asyncpg://...` (приводится к
+psycopg автоматически). В Docker — `pgvector/pgvector:pg16`.
+
+> **Где приложение реально подключается — видно в UI**: Продвинутый → ⚙️ Настройки,
+> строка `Database :` показывает адрес БД с замаскированным паролем. То же в логе
+> старта (`AI-GEL: database — …`). Если там `…@postgres` — используется
+> встроенная compose-БД (см. ниже), а не ваш внешний сервер.
+
+**Внешняя БД.** Контейнер должен её «видеть»: `localhost` из контейнера — это сам
+контейнер, не хост. На Docker Desktop используйте `host.docker.internal`, в Linux —
+адрес БД в сети (или `--network host`).
+
+**Встроенная compose-БД.** Если `DATABASE_URL` не задан, используется встроенный
+postgres (`postgresql://ai_gel:<POSTGRES_PASSWORD>@postgres:5432/<POSTGRES_DB>`).
+Важно: PostgreSQL читает `POSTGRES_PASSWORD` **только при первой инициализации
+тома**. Если вы сменили пароль — сбросьте том:
+`docker compose down -v && docker compose up -d --build`.
+
+### Почта, мессенджеры, MCP
+```ini
+MAIL_SERVER=smtp.test.com
+MAIL_PORT=465
+MAIL_USERNAME=your-email@test.com
+MAIL_PASSWORD=your-app-password
+MAIL_FROM_ADDRESS=noreply@example.com
+SMTP_USE_SSL=true
+
+TELEGRAM_BOT_TOKEN=123456789:ABCDefGhI...
+
+# Любой MCP_<NAME>_URL подхватывается автоматически (SSE/stdio расширения LLM)
+MCP_SEARCH_URL=http://your-mcp-server:8001/sse
+#MCP_IMAGE_GEN_URL=http://your-mcp-images:8002/sse
+```
+
+### Рабочая папка
+```ini
+WORKSPACE_PATH=./workspace     # куда складываются артефакты сессий и CAD-задач
+```
+
+### Продвинутые переопределения (опционально)
+```ini
+AI_GEL_SUBPROCESS_TIMEOUT=900          # таймаут subprocess (тяжёлые сборки)
+AI_GEL_FREECAD_BIN=/usr/bin/FreeCADCmd # явный путь к FreeCAD (иначе авто-детект)
+AI_GEL_AUTH_REQUIRED=false             # true → все /v1/* требуют Bearer-токен
+AI_GEL_RATE_LIMIT_RPM=120              # 0 = без лимита
+AI_GEL_MAX_BODY_MB=25
+AGENT_CLARIFY=auto                     # auto | always | off (уточняющие вопросы агента)
+```
+
+---
+
+## Проверка
+
+```bash
+curl -s http://localhost:8117/health | python3 -m json.tool
+curl -s http://localhost:8117/v1/config | python3 -m json.tool
+```
+
+`/health` показывает статус инструментов (openscad/freecad/gmsh/calculix/openfoam),
+БД и embedding-бэкенд. `/v1/config` — публичная сводка конфигурации (без секретов),
+её же показывает вкладка **Настройки** в продвинутом режиме UI.
+
+### Типичные проблемы
+
+| Симптом | Причина | Решение |
 |---|---|---|
-| Агент «не отвечает», 503 LLM | LM Studio не запущен или другой порт | `base_url` тот же, что в окне LM Studio? |
-| `Embedding dimension is N, schema requires 768` | `dimensions` не совпал с моделью | узнать размерность модели, поправить число |
-| В логе `yaml: line X: mapping values are not allowed` | табуляция или двоеточие без кавычек в YAML | проверить отступы, текст с `:` обернуть в кавычки |
-| Всё работает, но RAG «не видит смысла» | embedding-секция не подхвачена | диагностика RAG → backend `config`? |
+| Агент «не думает», эвристика | LLM недоступен | проверьте `LOCAL_LLM_URL`/ключ, что сервер запущен |
+| LLM показывает старый URL | дубль `LOCAL_LLM_URL` в `.env` | удалите дублирующие строки (побеждает первая); см. блок «.env raw values» в Настройках |
+| RAG: `password authentication failed` | приложение идёт во встроенную compose-БД, а не вашу | задайте `DATABASE_URL` явно; в Настройках видно `Database : …@postgres` |
+| RAG: `failed to resolve host`/таймаут | контейнер не видит вашу БД | `localhost`≠хост; используйте `host.docker.internal` (Desktop) или сетевой адрес |
+| RAG после смены `POSTGRES_PASSWORD` | postgres не меняет пароль на существующем томе | `docker compose down -v && docker compose up -d --build` |
+| `Embedding dimension is N` | размерность не совпала с моделью | узнайте размерность модели, поправьте `EMBEDDING_DIMENSIONS` |
+| поиск `fallback` | embedding не подхватился | `EMBEDDING_URL`+`EMBEDDING_MODEL` заданы? |
+| RAG: `did not return OpenAI-style embeddings` | embedding-модель не загружена/не та, или URL не OpenAI-совместимый | загрузите embedding-модель в LLM-сервере; проверьте имя модели и что `EMBEDDING_URL` оканчивается на `/v1`; проверьте кнопкой «поиск» в шапке (живой probe) |
+| FreeCAD-сборка падает | нет FreeCAD в окружении | установите FreeCAD или `AI_GEL_FREECAD_BIN` |
 
----
-
-## Быстрый старт «вообще без ничего»
-
-Для демо/E2E без GPU есть мок-провайдер (детерминированные ответы):
+## Демо без GPU
 
 ```bash
 python3 tools/mock_llm.py --port 8321 &
+# в .env: LOCAL_LLM_URL=http://127.0.0.1:8321/v1, LOCAL_LLM_MODEL=mock-engineer
 ```
-
-```yaml
-providers:
-  - name: mock
-    kind: openai_compatible
-    base_url: http://127.0.0.1:8321/v1
-    default_model: mock-engineer
-    is_default: true
-    enabled: true
-```
-
-Агент пройдёт весь цикл (вопросы → стратегия → сборка → документы ЕСКД → память),
-правда с заготовленными ответами — удобно, чтобы посмотреть интерфейс и протоколы.
+Агент пройдёт весь цикл с заготовленными ответами — удобно посмотреть UI и протоколы.

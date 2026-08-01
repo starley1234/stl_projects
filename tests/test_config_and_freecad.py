@@ -66,11 +66,10 @@ def test_heuristic_freecad_spec_contains_script_and_no_optimize():
 
 
 def test_embedding_status_fallback_without_config(monkeypatch):
-    monkeypatch.delenv("AI_GEL_EMBEDDING_PROVIDER_ID", raising=False)
     monkeypatch.delenv("AI_GEL_OLLAMA_URL", raising=False)
     from ai_gel.memory.store import embedding_status
     st = embedding_status()
-    assert st["backend"] in {"fallback", "provider-default"}
+    assert st["backend"] == "fallback"
 
 
 @pytest.mark.skipif(not FreeCADAdapter_available(), reason="FreeCAD not installed")

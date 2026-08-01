@@ -12,39 +12,37 @@ class EngineeringMemory:
         if not self.url: raise RuntimeError('AI_GEL_DATABASE_URL is not configured')
         return connect(self.url,row_factory=dict_row)
     def embedding(self,text:str)->list[float]:
-        # Resolution order (see ai_gel/config.py and docs/ru/PROVIDERS.md):
-        # 1) embedding connection declared in the config file (base_url+key+model)
-        # 2) legacy env pointers AI_GEL_EMBEDDING_PROVIDER_ID/_MODEL at a DB provider
-        # 3) default registry provider, if it really serves /embeddings (probed+cached)
-        # 4) local Ollama (AI_GEL_OLLAMA_URL)
-        # 5) model-free hashed bag-of-n-grams (development fallback)
+        # Resolution order (providers come from .env, no DB registry):
+        # 1) embedding connection from config/env (EMBEDDING_URL+MODEL+KEY)
+        # 2) local Ollama (AI_GEL_OLLAMA_URL)
+        # 3) model-free hashed bag-of-n-grams (development fallback)
         from ai_gel import config
         cfg=config.embedding()
         dims=int(cfg.get('dimensions',768))
         if cfg.get('base_url') and cfg.get('model'):
             return self._check(self._openai_embed(cfg['base_url'],cfg['model'],config.api_key_for(cfg),text),dims)
-        provider_id=os.getenv('AI_GEL_EMBEDDING_PROVIDER_ID'); provider_model=os.getenv('AI_GEL_EMBEDDING_MODEL')
-        if provider_id:
-            from ai_gel.providers.service import ProviderService
-            return self._check(ProviderService().embed(text,provider_id,provider_model),dims)
-        if _registry_embed_ok():
-            from ai_gel.providers.service import ProviderService
-            try:
-                return self._check(ProviderService().embed(text,None,os.getenv('AI_GEL_EMBEDDING_MODEL')),dims)
-            except Exception:
-                _registry_probe['ok']=False
         url=os.getenv('AI_GEL_OLLAMA_URL'); model=os.getenv('AI_GEL_OLLAMA_EMBED_MODEL','nomic-embed-text')
         if url:
             r=httpx.post(url.rstrip('/')+'/api/embeddings',json={'model':model,'prompt':text},timeout=45);r.raise_for_status(); v=r.json()['embedding']
             return self._check(v,dims)
-        return fallback_embedding(text)
+        return fallback_embedding(text,dims)
     @staticmethod
     def _openai_embed(base_url:str,model:str,api_key:str|None,text:str,timeout:int=45)->list[float]:
         h={'Content-Type':'application/json'}
         if api_key:h['Authorization']='Bearer '+api_key
-        r=httpx.post(base_url.rstrip('/')+'/embeddings',json={'model':model,'input':text},headers=h,timeout=timeout)
-        r.raise_for_status()
-        return r.json()['data'][0]['embedding']
+        try:
+            r=httpx.post(base_url.rstrip('/')+'/embeddings',json={'model':model,'input':text},headers=h,timeout=timeout)
+        except Exception as e:
+            raise RuntimeError(f'embedding endpoint {base_url.rstrip("/")}/embeddings unreachable: {e}') from None
+        if r.status_code>=400:
+            raise RuntimeError(f'embedding endpoint {base_url.rstrip("/")}/embeddings returned HTTP {r.status_code}: {r.text[:200]}')
+        body=r.json()
+        try:
+            return body['data'][0]['embedding']
+        except (KeyError, IndexError, TypeError):
+            raise RuntimeError(
+                f'embedding endpoint {base_url.rstrip("/")}/embeddings did not return OpenAI-style embeddings '
+                f'(model={model!r} loaded & is an embedding model? response: {str(body)[:240]})')
     @staticmethod
     def _check(v:list[float],dims:int)->list[float]:
         if len(v)!=dims: raise RuntimeError(f'Embedding dimension is {len(v)}, schema requires {dims}; check embedding.dimensions in config or migrate the vector column/index')
@@ -100,23 +98,6 @@ class EngineeringMemory:
     def rationale(self,project_id:str,limit:int=50)->list[dict]:
         with self._db() as c:return c.execute('SELECT * FROM decision_log WHERE project_id=%s ORDER BY created_at DESC LIMIT %s',(project_id,limit)).fetchall()
 
-# Cached probe: does the default registry provider actually serve /embeddings?
-_registry_probe: dict = {"checked": False, "ok": False, "detail": ""}
-def _registry_embed_ok() -> bool:
-    if _registry_probe["checked"]:
-        return bool(_registry_probe["ok"])
-    _registry_probe["checked"] = True
-    try:
-        from ai_gel.providers.service import ProviderService
-        ProviderService().embed("dimension probe", None, os.getenv("AI_GEL_EMBEDDING_MODEL"))
-        _registry_probe.update(ok=True, detail="registry default provider serves /embeddings")
-    except Exception as e:
-        _registry_probe.update(ok=False, detail=str(e)[:300])
-    return bool(_registry_probe["ok"])
-
-def reset_embedding_probe() -> None:
-    _registry_probe.update(checked=False, ok=False, detail="")
-
 def embedding_status() -> dict:
     """Diagnostics surfaced in /health and /v1/memory/embeddings/status — the
     answer to "RAG не подключается": which backend is effective and why."""
@@ -125,15 +106,46 @@ def embedding_status() -> dict:
     dims = int(cfg.get('dimensions', 768))
     if cfg.get('base_url') and cfg.get('model'):
         backend, detail = "config", f"{cfg['base_url'].rstrip('/')}/embeddings model={cfg['model']} key={'set' if config.api_key_for(cfg) else 'none'}"
-    elif os.getenv('AI_GEL_EMBEDDING_PROVIDER_ID'):
-        backend, detail = "provider-env", f"provider_id={os.getenv('AI_GEL_EMBEDDING_PROVIDER_ID')} model={os.getenv('AI_GEL_EMBEDDING_MODEL')}"
-    elif _registry_embed_ok():
-        backend, detail = "provider-default", _registry_probe["detail"]
     elif os.getenv('AI_GEL_OLLAMA_URL'):
         backend, detail = "ollama", f"{os.getenv('AI_GEL_OLLAMA_URL')} model={os.getenv('AI_GEL_OLLAMA_EMBED_MODEL','nomic-embed-text')}"
     else:
-        backend, detail = "fallback", "hashed bag-of-n-grams (development); configure config/ai_gel.yaml embedding section for production semantic RAG"
-    out = {"backend": backend, "detail": detail, "dimensions": dims}
-    if backend != "fallback" and not _registry_probe["ok"] and _registry_probe["detail"] and backend == "config":
-        out["registry_probe"] = _registry_probe["detail"]
-    return out
+        backend, detail = "fallback", "hashed bag-of-n-grams (development); set EMBEDDING_URL/MODEL in .env for semantic RAG"
+    return {"backend": backend, "detail": detail, "dimensions": dims}
+
+
+# Tables carrying a pgvector ``embedding`` column that must match the configured
+# EMBEDDING_DIMENSIONS. The unified .env lets you pick e.g. 1024; this keeps the
+# DB schema in sync without manual SQL.
+_VECTOR_TABLES = (("engineering_nodes", "embedding"), ("ontology_nodes", "embedding"))
+
+
+def ensure_vector_dimensions(dims: int) -> dict:
+    """Reconcile vector column dimension with the configured value.
+
+    Idempotent: when the live column already matches, does nothing. On mismatch
+    it nulls embeddings, drops the HNSW index, retypes the column and rebuilds
+    the index. Existing vectors are discarded (re-ingest after a resize).
+    """
+    dims = max(1, int(dims))
+    url = os.getenv("AI_GEL_DATABASE_URL")
+    if not url:
+        return {"applied": False, "reason": "database not configured"}
+    changed: list[str] = []
+    with connect(url, row_factory=dict_row) as c:
+        for table, col in _VECTOR_TABLES:
+            c.execute("""SELECT format_type(a.atttypid, a.atttypmod) AS t
+                         FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
+                         WHERE c.relname=%s AND a.attname=%s""", (table, col))
+            row = c.fetchone()
+            if not row:
+                continue                       # table/column not created yet
+            if row["t"] == f"vector({dims})":
+                continue
+            for idx in (f"{table}_embedding_idx", f"ontology_nodes_embedding_idx"):
+                c.execute(f"DROP INDEX IF EXISTS {idx}")
+            c.execute(f"UPDATE {table} SET {col}=NULL")
+            c.execute(f"ALTER TABLE {table} ALTER COLUMN {col} TYPE vector({dims})")
+            c.execute(f"CREATE INDEX IF NOT EXISTS {table}_embedding_idx "
+                      f"ON {table} USING hnsw ({col} vector_cosine_ops)")
+            changed.append(f"{table}.{col}→vector({dims})")
+    return {"applied": bool(changed), "changed": changed, "dimensions": dims}

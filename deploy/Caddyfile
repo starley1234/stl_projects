@@ -2,7 +2,7 @@
 # Caddy terminates TLS and proxies only authenticated application traffic.
 {$AI_GEL_DOMAIN:localhost} {
   encode zstd gzip
-  reverse_proxy ai-gel:8000
+  reverse_proxy ai-gel:{$AI_GEL_UPSTREAM_PORT:8000}
   header {
     X-Content-Type-Options nosniff
     X-Frame-Options DENY

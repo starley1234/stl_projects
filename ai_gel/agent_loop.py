@@ -32,6 +32,15 @@ def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
 
+def _masked_db() -> str:
+    """Masked DATABASE_URL for diagnostics (so RAG failures name the target)."""
+    try:
+        from ai_gel._env import mask_url
+        return mask_url(os.getenv("AI_GEL_DATABASE_URL") or os.getenv("DATABASE_URL")) or ""
+    except Exception:
+        return ""
+
+
 class Session:
     def __init__(self, sid: str):
         self.id = sid
@@ -113,7 +122,7 @@ class Session:
 # ---------------------------------------------------------------------------
 
 def _llm_chat(state: dict, messages: list[dict], temperature: float = 0.2) -> dict | None:
-    """LLM call through the provider registry; None when unavailable — the agent
+    """LLM call through the configured provider (.env); None when unavailable — the agent
     must keep working anyway (explicitly marked heuristic mode)."""
     try:
         from ai_gel.providers.service import ProviderService
@@ -402,7 +411,7 @@ def run_agent_session(sid: str) -> dict:
                         session.emit("rag", f"RAG: релевантных записей {len(items)}",
                                      {"items": state["precedents"]})
                     except Exception as e:
-                        session.emit("rag", f"RAG недоступен: {e}", level="warn")
+                        session.emit("rag", f"RAG недоступен: {e}", level="warn", payload={"db": _masked_db()})
                 else:
                     session.emit("rag", "БД не настроена — прецедентный поиск пропущен", level="warn")
                 state["cursor"] += 1
@@ -692,14 +701,23 @@ def _finish(session: Session, state: dict, status: str) -> dict:
 
 
 def start_runner(session_id: str) -> str:
-    """Enqueue into the DB queue when available, else run in a daemon thread."""
+    """Enqueue into the DB queue when available, else run in a daemon thread.
+
+    A transient/incorrect DATABASE_URL must NOT prevent the agent from starting
+    (the whole point of an autonomous session is that it runs even if the queue
+    DB is down). If the enqueue fails, fall back to an in-process thread.
+    """
     url = os.getenv("AI_GEL_DATABASE_URL")
     if url:
-        import psycopg
-        i = str(uuid.uuid4())
-        with psycopg.connect(url) as c:
-            c.execute("INSERT INTO queued_jobs(id,kind,payload) VALUES(%s,'agent',%s)",
-                      (i, json.dumps({"session_id": session_id})))
-        return "queued"
+        try:
+            import psycopg
+            i = str(uuid.uuid4())
+            with psycopg.connect(url) as c:
+                c.execute("INSERT INTO queued_jobs(id,kind,payload) VALUES(%s,'agent',%s)",
+                          (i, json.dumps({"session_id": session_id})))
+            return "queued"
+        except Exception as e:
+            # Wrong host / transient outage / queue table missing — keep going in-process.
+            print(f"AI-GEL: agent queue unavailable ({e}); running session {session_id} in-process")
     threading.Thread(target=run_agent_session, args=(session_id,), daemon=True).start()
     return "thread"

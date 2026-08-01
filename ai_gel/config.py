@@ -1,34 +1,30 @@
-"""Static application configuration (providers, embedding, RAG).
+"""Unified application configuration.
 
-Single source of truth for connection parameters. Read from a YAML or JSON
-file (default: config/ai_gel.yaml, override with AI_GEL_CONFIG). Secrets stay
-in environment variables referenced by *_env keys; plain `api_key` is accepted
-for local development convenience.
+Single source of truth that reads the **unified env-var contract**:
 
-Example config/ai_gel.yaml:
+    PROJECT_NAME / ENVIRONMENT / APP_HOST / APP_PORT / APP_SECRET_KEY
+    LLM_DEFAULT_PROVIDER (local|openrouter)
+    LOCAL_LLM_URL / LOCAL_LLM_MODEL / LOCAL_LLM_API_KEY
+    OPENROUTER_LLM_URL / OPENROUTER_MODEL / OPENROUTER_API_KEY
+    EMBEDDING_URL / EMBEDDING_MODEL / EMBEDDING_DIMENSIONS / EMBEDDING_KEY
+    DATABASE_URL / WORKSPACE_PATH
+    MAIL_* / TELEGRAM_BOT_TOKEN
+    MCP_<NAME>_URL (Model Context Protocol servers)
+    AI_GEL_SUBPROCESS_TIMEOUT, RAG/agent/sim/security overrides …
 
-providers:
-  - name: lmstudio
-    kind: openai_compatible          # openai_compatible | openrouter
-    base_url: http://127.0.0.1:1234/v1
-    api_key_env: LMSTUDIO_API_KEY    # or api_key: "..."
-    default_model: qwen2.5-coder
-    is_default: true
-embedding:                           # RAG embedding model connection
-  base_url: http://127.0.0.1:1234/v1
-  model: text-embedding-nomic-embed-text-v1.5
-  api_key_env: LMSTUDIO_API_KEY
-  dimensions: 768                    # must stay 768 until the vector column is migrated
-rag: { top_k: 8, hop_depth: 2 }
+The same module still understands the optional YAML file at
+``config/ai_gel.yaml`` (override via ``AI_GEL_CONFIG``). When a YAML section is
+present it takes precedence over env defaults — useful for explicit per-host
+overrides in production. Plain deployments only need ``.env``.
 
-At API startup `sync_providers()` upserts the provider list into PostgreSQL so
-existing endpoints keep working; the embedding section is consumed directly
-(memory/store.py), no extra database row required — fixing the common
-"RAG not connected" misconfiguration.
+At API startup ``sync_providers()`` is a no-op: providers are read directly
+from ``.env`` (no DB registry). It is kept for call-site compatibility.
 """
 from __future__ import annotations
 
-import json, os
+import json
+import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -37,13 +33,14 @@ import yaml
 _PATH = Path(os.getenv("AI_GEL_CONFIG", str(Path(__file__).resolve().parent.parent / "config" / "ai_gel.yaml")))
 _cache: dict[str, Any] | None = None
 
-_ENV_EXPR = __import__("re").compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+_ENV_EXPR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))\}")
 
 
+# --------------------------------------------------------------------------- #
+#  Optional YAML layer (explicit override)
+# --------------------------------------------------------------------------- #
 def _interpolate(value: Any) -> Any:
-    """`${VAR}` / `${VAR:-default}` expansion in string leaves (12-factor).
-    A whole-string placeholder keeps the env value verbatim; embedded
-    placeholders only affect the text around them."""
+    """`${VAR}` / `${VAR:-default}` expansion in string leaves (12-factor)."""
     if isinstance(value, str):
         def repl(m):
             env = os.getenv(m.group(1))
@@ -51,7 +48,7 @@ def _interpolate(value: Any) -> Any:
                 return env
             if m.group(2) is not None:
                 return m.group(2)
-            return m.group(0)          # leave unknown placeholders visible for postmortem
+            return m.group(0)
         return _ENV_EXPR.sub(repl, value)
     if isinstance(value, list):
         return [_interpolate(v) for v in value]
@@ -61,6 +58,7 @@ def _interpolate(value: Any) -> Any:
 
 
 def load(force: bool = False) -> dict:
+    """Return the optional YAML override file (cached). Env layer is separate."""
     global _cache
     if _cache is not None and not force:
         return _cache
@@ -79,36 +77,122 @@ def load(force: bool = False) -> dict:
     return _cache
 
 
-def providers() -> list[dict]:
-    raw = load().get("providers") or []
-    out = []
-    for p in raw:
-        if isinstance(p, dict) and p.get("name") and p.get("base_url"):
-            out.append(p)
+# --------------------------------------------------------------------------- #
+#  App / generic settings (env-first)
+# --------------------------------------------------------------------------- #
+def app() -> dict:
+    return {
+        "project_name": os.getenv("PROJECT_NAME", "AI-GEL"),
+        "environment": (os.getenv("ENVIRONMENT", "development") or "development").lower(),
+        "host": os.getenv("APP_HOST", "0.0.0.0"),
+        "port": _int(os.getenv("APP_PORT"), 8000),
+        "secret_key": os.getenv("APP_SECRET_KEY", "") or None,
+    }
+
+
+def database() -> dict:
+    url = os.getenv("AI_GEL_DATABASE_URL") or os.getenv("DATABASE_URL")
+    from ai_gel._env import mask_url
+    return {"url": url, "enabled": bool(url), "url_masked": mask_url(url)}
+
+
+def workspace() -> str:
+    return os.getenv("AI_GEL_WORKSPACE") or os.getenv("WORKSPACE_PATH", "data/jobs")
+
+
+def subprocess_timeout() -> int:
+    return _int(os.getenv("AI_GEL_SUBPROCESS_TIMEOUT"), 900)
+
+
+def mail() -> dict:
+    return {
+        "server": os.getenv("MAIL_SERVER"),
+        "port": _int(os.getenv("MAIL_PORT"), 465),
+        "username": os.getenv("MAIL_USERNAME"),
+        "password": os.getenv("MAIL_PASSWORD"),
+        "from_address": os.getenv("MAIL_FROM_ADDRESS"),
+        "use_ssl": _bool(os.getenv("SMTP_USE_SSL"), True),
+        "enabled": bool(os.getenv("MAIL_SERVER")),
+    }
+
+
+def messengers() -> dict:
+    return {"telegram_bot_token": os.getenv("TELEGRAM_BOT_TOKEN"),
+            "telegram_enabled": bool(os.getenv("TELEGRAM_BOT_TOKEN"))}
+
+
+def mcp() -> dict:
+    """MCP servers discovered as MCP_<NAME>_URL env vars (SSE or stdio hosts)."""
+    servers: dict[str, str] = {}
+    for key, val in os.environ.items():
+        if key.startswith("MCP_") and key.endswith("_URL") and val:
+            servers[key[len("MCP_"):-len("_URL")].lower()] = val
+    return {"servers": servers, "count": len(servers)}
+
+
+# --------------------------------------------------------------------------- #
+#  LLM providers — env-derived, with optional YAML override
+# --------------------------------------------------------------------------- #
+def _env_providers() -> list[dict]:
+    out: list[dict] = []
+    default = (os.getenv("LLM_DEFAULT_PROVIDER") or "local").lower()
+    local_url = os.getenv("LOCAL_LLM_URL")
+    if local_url:
+        out.append({
+            "name": "local", "kind": "openai_compatible", "base_url": local_url.rstrip("/"),
+            "default_model": os.getenv("LOCAL_LLM_MODEL") or "local-model",
+            "api_key": os.getenv("LOCAL_LLM_API_KEY"),
+            "is_default": default == "local", "enabled": True,
+        })
+    or_url = os.getenv("OPENROUTER_LLM_URL")
+    if or_url:
+        out.append({
+            "name": "openrouter", "kind": "openrouter", "base_url": or_url.rstrip("/"),
+            "default_model": os.getenv("OPENROUTER_MODEL") or "google/gemini-2.0-flash-lite:preview",
+            "api_key": os.getenv("OPENROUTER_API_KEY"),
+            "is_default": default == "openrouter" or not out, "enabled": True,
+        })
+    if out and not any(p["is_default"] for p in out):
+        out[0]["is_default"] = True
     return out
 
 
+def providers() -> list[dict]:
+    """YAML providers win when present; otherwise env-derived providers."""
+    raw = load().get("providers") or []
+    yaml_out = [p for p in raw if isinstance(p, dict) and p.get("name") and p.get("base_url")]
+    if yaml_out:
+        return yaml_out
+    return _env_providers()
+
+
 def embedding() -> dict:
-    return dict(load().get("embedding") or {})
+    """YAML embedding wins when present; otherwise env EMBEDDING_* (or {})."""
+    raw = dict(load().get("embedding") or {})
+    if raw.get("base_url") and raw.get("model"):
+        return raw
+    if os.getenv("EMBEDDING_URL") and os.getenv("EMBEDDING_MODEL"):
+        return {
+            "base_url": os.getenv("EMBEDDING_URL").rstrip("/"),
+            "model": os.getenv("EMBEDDING_MODEL"),
+            "api_key": os.getenv("EMBEDDING_KEY"),
+            "dimensions": _int(os.getenv("EMBEDDING_DIMENSIONS"), 1024),
+        }
+    return {}
 
 
 def rag() -> dict:
     r = dict(load().get("rag") or {})
-    return {"top_k": int(r.get("top_k", 8)),
-            "hop_depth": int(r.get("hop_depth", 2)),
-            # Stage-2 deterministic reranker (memory/rerank.py): over-fetch
-            # stage-1 candidates, re-score with inspectable features.
-            "rerank": bool(r.get("rerank", True)),
+    return {"top_k": _int(os.getenv("RAG_TOP_K"), int(r.get("top_k", 8))),
+            "hop_depth": _int(os.getenv("RAG_HOP_DEPTH"), int(r.get("hop_depth", 2))),
+            "rerank": _bool(os.getenv("RAG_RERANK"), bool(r.get("rerank", True))),
             "candidate_multiplier": max(1, int(r.get("candidate_multiplier", 3))),
             "rerank_weights": dict(r.get("rerank_weights") or {}) or None}
 
 
 def agent() -> dict:
-    """Autonomous-session behaviour. clarify: auto|always|off — should the LLM
-    ask the user up to `clarify_max_questions` short questions when the brief
-    is ambiguous (session pauses with status awaiting_input)."""
     a = dict(load().get("agent") or {})
-    mode = str(a.get("clarify", "auto")).lower()
+    mode = str(os.getenv("AGENT_CLARIFY", a.get("clarify", "auto"))).lower()
     return {"clarify": mode if mode in ("auto", "always", "off") else "auto",
             "clarify_max_questions": max(1, min(int(a.get("clarify_max_questions", 2)), 4))}
 
@@ -125,15 +209,15 @@ def sim() -> dict:
 
 
 def security() -> dict:
-    """HTTP shields. rate_limit_rpm=0 disables the in-memory token bucket
-    (per-token, else per-IP; X-Forwarded-For honoured behind Caddy). Body size
-    cap protects the API from oversized uploads regardless of auth."""
     s = dict(load().get("security") or {})
     return {"rate_limit_rpm": max(0, min(int(os.getenv("AI_GEL_RATE_LIMIT_RPM", s.get("rate_limit_rpm", 0) or 0)), 100000)),
             "max_body_mb": max(1, min(int(os.getenv("AI_GEL_MAX_BODY_MB", s.get("max_body_mb", 25) or 25)), 500)),
             "headers": bool(s.get("headers", True))}
 
 
+# --------------------------------------------------------------------------- #
+#  Helpers / DB sync
+# --------------------------------------------------------------------------- #
 def api_key_for(entry: dict) -> str | None:
     if entry.get("api_key"):
         return str(entry["api_key"])
@@ -143,30 +227,22 @@ def api_key_for(entry: dict) -> str | None:
 
 
 def sync_providers(service) -> list[dict]:
-    """Upsert config providers into the DB registry; return synced names."""
-    synced = []
-    for p in providers():
-        row = {
-            "name": p["name"],
-            "kind": p.get("kind", "openai_compatible"),
-            "base_url": p["base_url"],
-            "api_key_env": p.get("api_key_env"),
-            "enabled": bool(p.get("enabled", True)),
-            "is_default": bool(p.get("is_default", False)),
-            "default_model": p.get("default_model"),
-            "proxy_url": p.get("proxy_url"),
-            "proxy_env": p.get("proxy_env"),
-            "config": {k: v for k, v in p.items() if k not in
-                       {"name", "kind", "base_url", "api_key_env", "enabled",
-                        "is_default", "default_model", "proxy_url", "proxy_env"}},
-        }
-        # A plain api_key must never reach the DB: inject it into this process'
-        # environment under a synthetic variable name and reference that instead.
-        if p.get("api_key"):
-            env_name = p.get("api_key_env") or f"AI_GEL_KEY_{p['name'].upper().replace('-', '_')}"
-            if not os.getenv(env_name):
-                os.environ[env_name] = str(p["api_key"])
-            row["api_key_env"] = env_name
-        service.upsert(row)
-        synced.append(row["name"])
-    return synced
+    """No-op (kept for call-site compatibility). Providers come from .env via
+    ``providers()`` and are resolved directly by ProviderService — no DB registry."""
+    return []
+
+
+# --------------------------------------------------------------------------- #
+#  Small parsers
+# --------------------------------------------------------------------------- #
+def _int(v: str | None, default: int) -> int:
+    try:
+        return int(str(v).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _bool(v: str | None, default: bool) -> bool:
+    if v is None:
+        return default
+    return str(v).strip().lower() in {"1", "true", "yes", "on"}

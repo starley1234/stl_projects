@@ -24,19 +24,19 @@ cd ~
 git clone https://github.com/starley1234/stl_projects.git
 cd stl_projects
 cp .env.example .env
-# В .env уже установлен AI_GEL_PORT=8083.
+# В .env уже установлен APP_PORT=8117.
 docker compose up --build -d
 docker compose ps
-curl http://localhost:8083/health
+curl http://localhost:8117/health
 ```
 
 Откройте в браузере Windows:
 
-- `http://localhost:8083/` — инженерная лаборатория;
-- `http://localhost:8083/docs` — Swagger/API;
-- `http://localhost:8083/health` — состояние инструментов.
+- `http://localhost:8117/` — инженерная лаборатория;
+- `http://localhost:8117/docs` — Swagger/API;
+- `http://localhost:8117/health` — состояние инструментов.
 
-Если порт 8083 занят, измените только `AI_GEL_PORT` в `.env`, например на `8090`, и перезапустите `docker compose up -d`.
+Если порт 8117 занят, измените только `APP_PORT` в `.env`, например на `8090`, и перезапустите `docker compose up -d`.
 
 Логи: `docker compose logs -f ai-gel`. Остановка без удаления данных: `docker compose down`.
 

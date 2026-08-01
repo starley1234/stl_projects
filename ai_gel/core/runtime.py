@@ -3,7 +3,7 @@ from __future__ import annotations
 import os, shutil, subprocess
 from pathlib import Path
 
-ROOT = Path(os.getenv("AI_GEL_WORKSPACE", "data/jobs")).resolve()
+ROOT = Path(os.getenv("AI_GEL_WORKSPACE") or os.getenv("WORKSPACE_PATH", "data/jobs")).resolve()
 ROOT.mkdir(parents=True, exist_ok=True)
 
 # Full-assembly CGAL exports of dense parametric models (gears) legitimately

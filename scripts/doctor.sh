@@ -12,13 +12,13 @@ docker compose version >/dev/null 2>&1 && ok "docker compose found" || { bad "do
 test -f .env && ok ".env exists" || bad "copy .env.example to .env"
 docker compose config -q && ok "compose YAML valid" || bad "compose YAML/config invalid"
 
-health="$(curl -fsS --max-time 10 "http://localhost:${AI_GEL_PORT:-8083}/health" 2>/dev/null || true)"
+health="$(curl -fsS --max-time 10 "http://localhost:${APP_PORT:-8117}/health" 2>/dev/null || true)"
 if test -n "$health"; then
  python3 - "$health" <<'PY'
 import json,sys
 x=json.loads(sys.argv[1]); print(' OK   API health:',x['status']); print('      tools:',x['tools'])
 PY
 else
- bad "API is not reachable on localhost:${AI_GEL_PORT:-8083}; run docker compose up -d"
+ bad "API is not reachable on localhost:${APP_PORT:-8117}; run docker compose up -d"
 fi
 exit "$warn"
