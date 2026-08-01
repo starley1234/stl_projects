@@ -33,8 +33,8 @@ def test_provider_resolve_by_name_from_config(monkeypatch):
 
 
 def test_start_runner_falls_back_to_thread_when_db_down(monkeypatch, tmp_path):
-    """POST /v1/agent/sessions must not 500 when the queue DB is unreachable."""
-    import threading
+    """With AI_GEL_USE_QUEUE=true and an unreachable DB, still fall back to thread."""
+    monkeypatch.setenv("AI_GEL_USE_QUEUE", "true")
     monkeypatch.setenv("DATABASE_URL", "postgresql://ai_gel:ai_gel@db-host:5432/ai_gel")
     monkeypatch.setenv("WORKSPACE_PATH", str(tmp_path / "ws"))
     monkeypatch.setenv("LOCAL_LLM_URL", "http://127.0.0.1:9/v1")
@@ -44,10 +44,25 @@ def test_start_runner_falls_back_to_thread_when_db_down(monkeypatch, tmp_path):
     import ai_gel.agent_loop as al
     importlib.reload(rt)
     importlib.reload(al)
-    started = {"v": False}
-    al.run_agent_session = lambda sid: started.__setitem__("v", True)  # stub: no real work
+    al.run_agent_session = lambda sid: None
     mode = al.start_runner("some-session")
-    assert mode == "thread"          # fell back; did not raise
+    assert mode == "thread"
+    importlib.reload(rt)
+    importlib.reload(al)
+
+
+def test_start_runner_defaults_to_inprocess_thread(monkeypatch, tmp_path):
+    """By default (no AI_GEL_USE_QUEUE) the agent runs in-process — no worker needed."""
+    monkeypatch.delenv("AI_GEL_USE_QUEUE", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://ai_gel:ai_gel@db-host:5432/ai_gel")
+    monkeypatch.setenv("WORKSPACE_PATH", str(tmp_path / "ws"))
+    import importlib
+    import ai_gel.core.runtime as rt
+    import ai_gel.agent_loop as al
+    importlib.reload(rt)
+    importlib.reload(al)
+    al.run_agent_session = lambda sid: None
+    assert al.start_runner("some-session") == "thread"
     importlib.reload(rt)
     importlib.reload(al)
 

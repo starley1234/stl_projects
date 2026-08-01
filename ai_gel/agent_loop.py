@@ -701,23 +701,24 @@ def _finish(session: Session, state: dict, status: str) -> dict:
 
 
 def start_runner(session_id: str) -> str:
-    """Enqueue into the DB queue when available, else run in a daemon thread.
+    """Run the agent session. Default = in-process daemon thread (always works,
+    no separate worker required). Set AI_GEL_USE_QUEUE=true to use the DB queue
+    + worker instead (survives API restarts for hour-long sessions).
 
-    A transient/incorrect DATABASE_URL must NOT prevent the agent from starting
-    (the whole point of an autonomous session is that it runs even if the queue
-    DB is down). If the enqueue fails, fall back to an in-process thread.
+    A transient/incorrect DATABASE_URL must NOT prevent the agent from starting.
     """
-    url = os.getenv("AI_GEL_DATABASE_URL")
-    if url:
-        try:
-            import psycopg
-            i = str(uuid.uuid4())
-            with psycopg.connect(url) as c:
-                c.execute("INSERT INTO queued_jobs(id,kind,payload) VALUES(%s,'agent',%s)",
-                          (i, json.dumps({"session_id": session_id})))
-            return "queued"
-        except Exception as e:
-            # Wrong host / transient outage / queue table missing — keep going in-process.
-            print(f"AI-GEL: agent queue unavailable ({e}); running session {session_id} in-process")
+    use_queue = os.getenv("AI_GEL_USE_QUEUE", "").lower() in ("1", "true", "yes", "on")
+    if use_queue:
+        url = os.getenv("AI_GEL_DATABASE_URL")
+        if url:
+            try:
+                import psycopg
+                i = str(uuid.uuid4())
+                with psycopg.connect(url) as c:
+                    c.execute("INSERT INTO queued_jobs(id,kind,payload) VALUES(%s,'agent',%s)",
+                              (i, json.dumps({"session_id": session_id})))
+                return "queued"
+            except Exception as e:
+                print(f"AI-GEL: agent queue unavailable ({e}); running session {session_id} in-process")
     threading.Thread(target=run_agent_session, args=(session_id,), daemon=True).start()
     return "thread"

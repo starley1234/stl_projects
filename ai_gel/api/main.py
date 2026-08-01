@@ -557,6 +557,21 @@ def agent_session_file(session_id:str,relpath:str):
     if not p.is_file(): raise HTTPException(404,'file not found')
     return FileResponse(p)
 
+@app.get('/v1/agent/sessions/{session_id}/listing')
+def agent_session_listing(session_id:str):
+    """List files in a session dir + linked job dirs (diagnostic for missing artifacts)."""
+    s=_agent_session_or_404(session_id); st=s.load()
+    def _files(d):
+        out=[]
+        p=(s.dir/d).resolve() if not Path(d).is_absolute() else Path(d)
+        if p.is_dir():
+            for f in sorted(p.iterdir()):
+                if f.is_file(): out.append({'name':f.name,'size':f.stat().st_size})
+        return out
+    job_ids=sorted({a.get('job_id') for a in st.get('artifacts',[]) if a.get('job_id')})
+    return {'session_files':_files('.'),'job_dirs':{jid:_files(f"../{jid}") for jid in job_ids},
+            'workspace_root':str(ROOT),'artifacts':st.get('artifacts',[])}
+
 class QueueIn(BaseModel): kind:str=Field(pattern='^(cad|agent|sim)$'); payload:dict
 @app.post('/v1/queue')
 def enqueue(x:QueueIn):
