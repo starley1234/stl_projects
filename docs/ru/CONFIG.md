@@ -138,6 +138,7 @@ curl -s http://localhost:8117/v1/config | python3 -m json.tool
 | RAG после смены `POSTGRES_PASSWORD` | postgres не меняет пароль на существующем томе | `docker compose down -v && docker compose up -d --build` |
 | `Embedding dimension is N` | размерность не совпала с моделью | узнайте размерность модели, поправьте `EMBEDDING_DIMENSIONS` |
 | поиск `fallback` | embedding не подхватился | `EMBEDDING_URL`+`EMBEDDING_MODEL` заданы? |
+| RAG: `did not return OpenAI-style embeddings` | embedding-модель не загружена/не та, или URL не OpenAI-совместимый | загрузите embedding-модель в LLM-сервере; проверьте имя модели и что `EMBEDDING_URL` оканчивается на `/v1`; проверьте кнопкой «поиск» в шапке (живой probe) |
 | FreeCAD-сборка падает | нет FreeCAD в окружении | установите FreeCAD или `AI_GEL_FREECAD_BIN` |
 
 ## Демо без GPU

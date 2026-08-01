@@ -30,9 +30,19 @@ class EngineeringMemory:
     def _openai_embed(base_url:str,model:str,api_key:str|None,text:str,timeout:int=45)->list[float]:
         h={'Content-Type':'application/json'}
         if api_key:h['Authorization']='Bearer '+api_key
-        r=httpx.post(base_url.rstrip('/')+'/embeddings',json={'model':model,'input':text},headers=h,timeout=timeout)
-        r.raise_for_status()
-        return r.json()['data'][0]['embedding']
+        try:
+            r=httpx.post(base_url.rstrip('/')+'/embeddings',json={'model':model,'input':text},headers=h,timeout=timeout)
+        except Exception as e:
+            raise RuntimeError(f'embedding endpoint {base_url.rstrip("/")}/embeddings unreachable: {e}') from None
+        if r.status_code>=400:
+            raise RuntimeError(f'embedding endpoint {base_url.rstrip("/")}/embeddings returned HTTP {r.status_code}: {r.text[:200]}')
+        body=r.json()
+        try:
+            return body['data'][0]['embedding']
+        except (KeyError, IndexError, TypeError):
+            raise RuntimeError(
+                f'embedding endpoint {base_url.rstrip("/")}/embeddings did not return OpenAI-style embeddings '
+                f'(model={model!r} loaded & is an embedding model? response: {str(body)[:240]})')
     @staticmethod
     def _check(v:list[float],dims:int)->list[float]:
         if len(v)!=dims: raise RuntimeError(f'Embedding dimension is {len(v)}, schema requires {dims}; check embedding.dimensions in config or migrate the vector column/index')

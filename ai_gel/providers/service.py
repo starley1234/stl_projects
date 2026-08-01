@@ -93,8 +93,13 @@ class ProviderService:
   p = self.resolve(provider_id, model)
   with self._client(p, 60) as client:
    r = client.post(p['base_url'] + '/embeddings', headers=self._headers(p), json={'model': p['model'], 'input': text})
-   r.raise_for_status()
-   return r.json()['data'][0]['embedding']
+   if r.status_code >= 400:
+    raise RuntimeError(f'embedding endpoint {p["base_url"]}/embeddings returned HTTP {r.status_code}: {r.text[:200]}')
+   body = r.json()
+   try:
+    return body['data'][0]['embedding']
+   except (KeyError, IndexError, TypeError):
+    raise RuntimeError(f'{p["base_url"]}/embeddings did not return OpenAI-style embeddings (model={p["model"]!r}? response: {str(body)[:240]})')
 
  def chat(self, messages: list[dict], provider_id=None, model=None, images: list[bytes] | None = None, temperature=.2) -> dict:
   p = self.resolve(provider_id, model); content = messages[-1]['content']
